@@ -1,0 +1,27 @@
+# The settings of "stayshut demo": a small notes server, once as it was and
+# once with an opened door. STAYSHUT is the path of this program.
+version: 1
+api: /openapi.json
+ready: /openapi.json
+old: {start: [sh, -c, 'exec "$STAYSHUT" demo-server "$1" "$2"', sh, "{port}", "{dir}"]}
+new: {start: [sh, -c, 'exec "$STAYSHUT" demo-server "$1" "$2" "$STAYSHUT_FLAWS"', sh, "{port}", "{dir}"]}
+
+people: {alice: {}, rita: {}, stan: {}}
+everyone:
+  signup: {do: POST /register, body: {name: "{name}", password: made-up-1234}}
+  login: {do: POST /login, body: {name: "{name}", password: made-up-1234}}
+  token: token
+
+# Alice has two sets, one of them is shared with Rita. Stan is a stranger.
+sets: {private: alice, shared: alice, rita: rita, stan: stan}
+targets: [private, shared]
+samples:
+  - {do: POST /folders, body: {name: $text}}
+  - {do: POST /notes, body: {title: $text, folder_id: "{folder}"}}
+  - {do: "POST /notes/{note}/comments", body: {text: $text}}
+examples:
+  - {do: "PUT /notes/{note}/comments/{comment}", body: {text: changed, folder_id: "{folder}"}}
+  - {do: "POST /notes/{note}/readers", body: {reader: nobody-special}}
+links:
+  - {as: alice, do: "POST /notes/{shared.note}/readers", body: {reader: rita}}
+skip: [/register, /login]

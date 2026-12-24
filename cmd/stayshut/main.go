@@ -8,16 +8,20 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
+	"strings"
 	"syscall"
 
 	_ "embed"
 
 	"github.com/Mrutyunjaya98Gouda/stayshut/internal/config"
+	"github.com/Mrutyunjaya98Gouda/stayshut/internal/demo"
 	"github.com/Mrutyunjaya98Gouda/stayshut/internal/engine"
 	"github.com/Mrutyunjaya98Gouda/stayshut/internal/report"
 )
@@ -32,6 +36,7 @@ const usage = `StayShut: did this change open a door?
   stayshut init              write a starter stayshut.yaml
   stayshut check             start both versions, create the sample data, show what can be tested
   stayshut run               compare the two versions
+  stayshut demo [DOOR...]    try it on a built-in notes server, with these doors opened
   stayshut version
 
 Options for check and run:
@@ -81,6 +86,13 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		}
 		fmt.Fprintln(out, "Wrote stayshut.yaml. Fill it in, then run: stayshut check")
 		return 0
+	case "demo-server":
+		if len(args) < 3 {
+			return fail(errors.New("demo-server is only for the demo"))
+		}
+		return fail(demo.Serve(ctx, args[1], args[2], strings.Split(strings.Join(args[3:], ","), ",")))
+	case "demo":
+		return runDemo(ctx, args[1:], out, fail)
 	case "run", "check":
 	default:
 		return fail(fmt.Errorf("unknown command %q, see: stayshut help", args[0]))
@@ -134,6 +146,42 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	case len(r.Tested) == 0:
 		return fail(errors.New("no operation works for its owner, so nothing was tested; see: stayshut check"))
 	case len(r.Opened) > 0:
+		return 1
+	}
+	return 0
+}
+
+func runDemo(ctx context.Context, doors []string, out io.Writer, fail func(error) int) int {
+	if len(doors) == 0 {
+		doors = []string{"parent", "key", "delete"}
+	}
+	fmt.Fprintln(out, "The new version of a small notes server has these doors opened:")
+	for _, d := range doors {
+		what, ok := demo.Flaws[d]
+		if !ok {
+			return fail(fmt.Errorf("unknown door %q, there are: %s", d, strings.Join(slices.Sorted(maps.Keys(demo.Flaws)), ", ")))
+		}
+		fmt.Fprintf(out, "     %s: %s\n", d, what)
+	}
+	fmt.Fprintln(out)
+	self, err := os.Executable()
+	if err != nil {
+		return fail(err)
+	}
+	c, err := config.Parse(demo.Config)
+	if err != nil {
+		return fail(err)
+	}
+	c.Old.Env = map[string]string{"STAYSHUT": self}
+	c.New.Env = map[string]string{"STAYSHUT": self, "STAYSHUT_FLAWS": strings.Join(doors, ",")}
+	r, err := engine.Run(ctx, c, engine.Options{Workers: 2})
+	if err != nil {
+		return fail(err)
+	}
+	if err := report.Text(out, r, false); err != nil {
+		return fail(err)
+	}
+	if len(r.Opened) > 0 {
 		return 1
 	}
 	return 0
