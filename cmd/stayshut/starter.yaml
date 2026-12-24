@@ -1,0 +1,41 @@
+# StayShut settings. Everything runs on this computer with made-up data.
+version: 1
+
+# Where the program serves its OpenAPI description, or a file next to this one.
+api: /openapi.json
+
+# How each version starts. {port} is a free port, {dir} an empty folder.
+# All data of the program must be inside {dir}; otherwise add save and restore commands.
+old:
+  start: ["./old/server", "--listen", "127.0.0.1:{port}", "--data", "{dir}"]
+new:
+  start: ["./new/server", "--listen", "127.0.0.1:{port}", "--data", "{dir}"]
+
+# Test people. A visitor who is not logged in is always tested as well.
+people:
+  alice: {}
+  bob: {}
+everyone:
+  signup: {do: POST /register, body: {username: "{name}", password: made-up-1234}}
+  login: {do: POST /login, body: {username: "{name}", password: made-up-1234}}
+  token: token
+
+# Every set gets one copy of the samples, made by its owner.
+sets:
+  private: alice
+  bob: bob
+# The set that the others must not reach.
+targets: [private]
+
+# $text becomes a unique text that is easy to find again. {note} is the id of the note made before.
+samples:
+  - {do: POST /notes, body: {title: $text}}
+  - {do: "POST /notes/{note}/comments", body: {text: $text}}
+
+# Never sent.
+skip:
+  - POST /logout
+
+# Doors that you open on purpose.
+# accept:
+#   - {do: "GET /notes/{id}/comments", who: [bob], reason: "comments are public since version 2"}

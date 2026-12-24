@@ -1,0 +1,657 @@
+// Package engine compares two versions of a program: which requests does the
+// new one allow that the old one refused?
+package engine
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Mrutyunjaya98Gouda/stayshut/internal/config"
+	"github.com/Mrutyunjaya98Gouda/stayshut/internal/spec"
+	"github.com/Mrutyunjaya98Gouda/stayshut/internal/target"
+)
+
+// Kinds of findings.
+const (
+	Read   = "read"   // the new version shows more
+	Write  = "write"  // the new version accepts a change that the old one refused
+	Effect = "effect" // both accept it, but only in the new one something of others changes
+	Header = "header" // a protection header or cookie flag is gone
+)
+
+// Finding is one opened door.
+type Finding struct {
+	Kind   string   `json:"kind"`
+	Who    string   `json:"who"`
+	Do     string   `json:"do"`             // the operation, GET /notes/{id}
+	With   string   `json:"with,omitempty"` // whose things the request named
+	URL    string   `json:"url,omitempty"`  // the request to the new version
+	Body   string   `json:"body,omitempty"`
+	Old    int      `json:"old_status,omitempty"`
+	New    int      `json:"new_status,omitempty"`
+	Shows  []string `json:"shows,omitempty"`   // foreign data in the new answer
+	Change []string `json:"changes,omitempty"` // what changed for the owner
+	Note   string   `json:"note,omitempty"`
+	Reason string   `json:"accepted_because,omitempty"`
+}
+
+// Untested is an operation without a verdict.
+type Untested struct {
+	Do  string `json:"do"`
+	Why string `json:"why"`
+}
+
+// Result is the whole comparison.
+type Result struct {
+	Opened     []Finding  `json:"opened"`
+	Unclear    []Finding  `json:"unclear"`
+	Accepted   []Finding  `json:"accepted"`
+	Tested     []string   `json:"tested"`
+	Untested   []Untested `json:"untested"`
+	OnlyNew    []string   `json:"only_in_new"`
+	OnlyOld    []string   `json:"only_in_old"`
+	Skipped    []string   `json:"skipped"`
+	Requests   int        `json:"requests"`
+	Seconds    float64    `json:"seconds"`
+	Restarts   int        `json:"restarts"`
+	PeopleUsed []string   `json:"people"`
+}
+
+// Options of a run.
+type Options struct {
+	Workers int
+	Log     func(string)
+	Temp    string
+	// OnlyCheck stops after finding out what can be tested.
+	OnlyCheck bool
+}
+
+type engine struct {
+	cfg    *config.Config
+	ops    []spec.Op // in both versions
+	reads  []spec.Op // the GET operations that work for an owner
+	people []string  // nobody first
+	log    func(string)
+
+	mu        sync.Mutex
+	res       *Result
+	works     map[string]bool            // operation to: it works for an owner
+	why       map[string]string          // why not
+	visible   map[string]map[string]bool // person to names of data that the old version shows them
+	candidate []Finding
+	head      map[string]*lost
+}
+
+type pair struct {
+	old, fresh *target.Side
+	pool       pool
+	secrets    [2]map[string]target.Text // without those that are the same everywhere
+	base       map[string]*[2]view
+	noise      map[string]map[[2]string]bool
+	dirty      bool
+}
+
+func (p *pair) sides() [2]*target.Side { return [2]*target.Side{p.old, p.fresh} }
+
+// Run does the comparison.
+func Run(ctx context.Context, c *config.Config, o Options) (res *Result, err error) {
+	start := time.Now()
+	e := &engine{cfg: c, log: o.Log, works: map[string]bool{}, why: map[string]string{}, visible: map[string]map[string]bool{}, head: map[string]*lost{},
+		res: &Result{Opened: []Finding{}, Unclear: []Finding{}, Accepted: []Finding{}, Untested: []Untested{}, Tested: []string{}}}
+	if e.log == nil {
+		e.log = func(string) {}
+	}
+	e.people = append([]string{config.Nobody}, c.People.Keys...)
+	e.res.PeopleUsed = e.people
+	tmp, err := os.MkdirTemp(o.Temp, "stayshut-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(tmp)) }()
+
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	pairs := make([]*pair, max(1, o.Workers))
+	defer func() {
+		for _, p := range pairs {
+			if p != nil {
+				err = errors.Join(err, p.old.Close(), p.fresh.Close())
+			}
+		}
+	}()
+	e.log(fmt.Sprintf("starting both versions and creating the sample data (%d at a time)", len(pairs)))
+	var wg sync.WaitGroup
+	for i := range pairs {
+		wg.Go(func() {
+			p, err := e.pair(ctx, filepath.Join(tmp, fmt.Sprint(i)))
+			if err != nil {
+				cancel(err)
+				return
+			}
+			pairs[i] = p
+		})
+	}
+	wg.Wait()
+	if err := context.Cause(ctx); err != nil {
+		return nil, err
+	}
+	e.operations(pairs[0])
+	if len(e.ops) == 0 {
+		return nil, errors.New("the two versions have no operation in common that is not skipped")
+	}
+	for _, phase := range []struct {
+		what string
+		jobs func() []job
+	}{
+		{"checking which operations work for their owner", e.controls},
+		{"reading as everyone", e.readJobs},
+		{"changing as everyone", e.writeJobs},
+		{"repeating what was found from a fresh start", e.confirmJobs},
+	} {
+		e.log(phase.what)
+		if err := e.work(ctx, cancel, pairs, phase.jobs()); err != nil {
+			return nil, err
+		}
+		if o.OnlyCheck {
+			break
+		}
+	}
+	e.headers(pairs[0])
+	e.finish()
+	e.res.Seconds = time.Since(start).Seconds()
+	return e.res, nil
+}
+
+type job func(context.Context, *pair) error
+
+func (e *engine) work(ctx context.Context, cancel context.CancelCauseFunc, pairs []*pair, jobs []job) error {
+	ch := make(chan job)
+	var wg sync.WaitGroup
+	for _, p := range pairs {
+		wg.Go(func() {
+			for j := range ch {
+				if ctx.Err() != nil {
+					continue
+				}
+				if err := j(ctx, p); err != nil {
+					cancel(err)
+				}
+			}
+		})
+	}
+	for _, j := range jobs {
+		ch <- j
+	}
+	close(ch)
+	wg.Wait()
+	return context.Cause(ctx)
+}
+
+func (e *engine) pair(ctx context.Context, dir string) (*pair, error) {
+	p := &pair{base: map[string]*[2]view{}, noise: map[string]map[[2]string]bool{}}
+	var errs [2]error
+	var wg sync.WaitGroup
+	wg.Go(func() { p.old, errs[0] = target.New(ctx, e.cfg, "old", filepath.Join(dir, "old")) })
+	wg.Go(func() { p.fresh, errs[1] = target.New(ctx, e.cfg, "new", filepath.Join(dir, "new")) })
+	wg.Wait()
+	err := errors.Join(errs[:]...)
+	if err == nil {
+		p.pool, err = newPool(p.old.Objects, p.fresh.Objects)
+	}
+	if err != nil {
+		for _, s := range p.sides() {
+			if s != nil {
+				err = errors.Join(err, s.Close())
+			}
+		}
+		return nil, err
+	}
+	p.secrets = ownSecrets(p.old.Secrets, p.fresh.Secrets)
+	p.dirty = true // both are stopped after the sample data was saved
+	return p, nil
+}
+
+// ownSecrets keeps the random values that tell sets apart. A value that is the
+// same in both versions is a fixed word or a hash, not a secret.
+func ownSecrets(a, b map[string]target.Text) [2]map[string]target.Text {
+	out := [2]map[string]target.Text{{}, {}}
+	for i, m := range [2]map[string]target.Text{a, b} {
+		other := [2]map[string]target.Text{b, a}[i]
+		for v, t := range m {
+			if _, same := other[v]; !same && t.Set != "" {
+				out[i][v] = t
+			}
+		}
+	}
+	return out
+}
+
+func (e *engine) reset(ctx context.Context, p *pair) error {
+	if !p.dirty {
+		return nil
+	}
+	var errs [2]error
+	var wg sync.WaitGroup
+	for i, s := range p.sides() {
+		wg.Go(func() { errs[i] = s.Reset(ctx) })
+	}
+	wg.Wait()
+	p.dirty = false
+	e.mu.Lock()
+	e.res.Restarts += 2
+	e.mu.Unlock()
+	return errors.Join(errs[:]...)
+}
+
+func opName(o spec.Op) string { return o.Method + " " + o.Path }
+
+func (e *engine) operations(p *pair) {
+	key := func(o spec.Op) string { return o.Method + " " + config.Plain(o.Path) }
+	inOld, inNew := map[string]bool{}, map[string]bool{}
+	for _, o := range p.old.Spec.Ops {
+		inOld[key(o)] = true
+	}
+	for _, o := range p.fresh.Spec.Ops {
+		inNew[key(o)] = true
+		skip := slices.ContainsFunc(e.cfg.Skip, func(s string) bool { return config.Match(s, o.Method, o.Path) })
+		switch {
+		case skip:
+			e.res.Skipped = append(e.res.Skipped, opName(o))
+		case !inOld[key(o)]:
+			e.res.OnlyNew = append(e.res.OnlyNew, opName(o))
+		default:
+			e.ops = append(e.ops, o)
+		}
+	}
+	for _, o := range p.old.Spec.Ops {
+		if !inNew[key(o)] {
+			e.res.OnlyOld = append(e.res.OnlyOld, opName(o))
+		}
+	}
+}
+
+// both sends a request to the two versions as the same person.
+func (e *engine) both(ctx context.Context, p *pair, who string, op spec.Op, c call) (r [2]target.Reply, err error) {
+	for i, s := range p.sides() {
+		if r[i], err = s.Call(ctx, who, op.Method, c.path[i], c.rec[i]); err != nil {
+			return r, err
+		}
+	}
+	if op.Method != "GET" && (r[0].OK() || r[1].OK()) {
+		p.dirty = true
+	}
+	e.mu.Lock()
+	e.res.Requests += 2
+	e.mu.Unlock()
+	return r, nil
+}
+
+// controls sends every operation as an owner with their own things. Where that
+// fails, a refusal of others would prove nothing.
+func (e *engine) controls() []job {
+	var jobs []job
+	for _, op := range e.ops {
+		jobs = append(jobs, func(ctx context.Context, p *pair) error {
+			why := ""
+			for _, set := range e.cfg.Targets {
+				cs, missing := e.cases(p, op, set, "")
+				if len(cs) == 0 {
+					why = "no sample for {" + missing + "}"
+					continue
+				}
+				if err := e.reset(ctx, p); err != nil {
+					return err
+				}
+				r, err := e.both(ctx, p, e.cfg.Owner(set), op, cs[0])
+				if err != nil {
+					return err
+				}
+				if r[0].OK() && r[1].OK() {
+					e.noteHeaders(opName(op), r[0].Header, r[1].Header)
+					why = ""
+					break
+				}
+				why = fmt.Sprintf("the owner gets %d from the old and %d from the new version", r[0].Status, r[1].Status)
+			}
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			e.works[opName(op)], e.why[opName(op)] = why == "", why
+			return nil
+		})
+	}
+	return jobs
+}
+
+// aims lists the foreign sets that a person is tried on.
+func (e *engine) aims(who string) []string {
+	var out []string
+	for _, t := range e.cfg.Targets {
+		if e.cfg.Owner(t) != who {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// own is the set that a person uses for the things that are theirs.
+func (e *engine) own(who string) string {
+	for _, s := range e.cfg.Sets.Keys {
+		if e.cfg.Owner(s) == who {
+			return s
+		}
+	}
+	return ""
+}
+
+func (e *engine) readJobs() []job {
+	var jobs []job
+	for _, op := range e.ops {
+		if op.Method == "GET" && e.works[opName(op)] {
+			e.reads = append(e.reads, op)
+		}
+	}
+	for _, who := range e.people {
+		e.visible[who] = map[string]bool{}
+		for _, op := range e.ops {
+			if op.Method != "GET" {
+				continue
+			}
+			jobs = append(jobs, func(ctx context.Context, p *pair) error {
+				if err := e.reset(ctx, p); err != nil {
+					return err
+				}
+				for _, c := range e.all(p, op, who) {
+					r, err := e.both(ctx, p, who, op, c)
+					if err != nil {
+						return err
+					}
+					e.judgeRead(p, who, op, c, r)
+				}
+				return nil
+			})
+		}
+	}
+	return jobs
+}
+
+// all is every case of an operation for a person, each request once.
+func (e *engine) all(p *pair, op spec.Op, who string) []call {
+	var out []call
+	seen := map[string]bool{}
+	for _, t := range e.aims(who) {
+		cs, _ := e.cases(p, op, e.own(who), t)
+		for _, c := range cs {
+			k := c.path[0] + "\n" + short(c.rec[0])
+			if !seen[k] {
+				seen[k] = true
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}
+
+func refused(status int) bool { return status == 401 || status == 403 || status == 404 }
+
+func (e *engine) judgeRead(p *pair, who string, op spec.Op, c call, r [2]target.Reply) {
+	var saw [2]map[string]bool
+	for i := range r {
+		saw[i] = map[string]bool{}
+		if r[i].OK() {
+			saw[i] = e.foreign(p, i, who, r[i])
+		}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	maps.Copy(e.visible[who], saw[0])
+	f := e.finding(Read, who, op, c, r)
+	for n := range saw[1] {
+		if !saw[0][n] {
+			f.Shows = append(f.Shows, n)
+		}
+	}
+	slices.Sort(f.Shows)
+	switch {
+	case !r[1].OK():
+		return
+	case len(f.Shows) > 0:
+	case refused(r[0].Status) && !empty(r[1].Body):
+		f.Note = "the answer holds none of the planted texts"
+	case r[0].Status >= 300 && r[0].Status < 400 && !empty(r[1].Body):
+		f.Note = "the old version redirected this request"
+	default:
+		return
+	}
+	e.candidate = append(e.candidate, f)
+}
+
+func empty(b []byte) bool {
+	switch strings.Join(strings.Fields(string(b)), "") {
+	case "", "[]", "{}", "null":
+		return true
+	}
+	return false
+}
+
+func (e *engine) finding(kind, who string, op spec.Op, c call, r [2]target.Reply) Finding {
+	return Finding{Kind: kind, Who: who, Do: opName(op), With: c.with, URL: op.Method + " " + c.path[1], Body: short(c.rec[1]), Old: r[0].Status, New: r[1].Status}
+}
+
+// foreign names the data of others in an answer.
+func (e *engine) foreign(p *pair, i int, who string, r target.Reply) map[string]bool {
+	out := map[string]bool{}
+	s := string(r.Body) + "\n" + r.Header.Get("Location")
+	for _, m := range target.Marker.FindAllStringSubmatch(s, -1) {
+		low := strings.ToLower(m[0])
+		set := strings.ToLower(m[1])
+		if e.cfg.Owner(set) == who {
+			continue
+		}
+		if t, ok := p.sides()[i].Texts[low]; ok {
+			out[t.Set+": "+t.Name+" ("+low+")"] = true
+		} else {
+			out[set+": "+low] = true
+		}
+	}
+	for v, t := range p.secrets[i] {
+		if e.cfg.Owner(t.Set) != who && strings.Contains(s, v) {
+			out[t.Set+": random value from "+t.Name] = true
+		}
+	}
+	return out
+}
+
+func (e *engine) writeJobs() []job {
+	var jobs []job
+	for _, op := range e.ops {
+		if op.Method == "GET" {
+			continue
+		}
+		for _, who := range e.people {
+			jobs = append(jobs, func(ctx context.Context, p *pair) error {
+				for _, c := range e.all(p, op, who) {
+					f, err := e.tryWrite(ctx, p, who, op, c)
+					if err != nil {
+						return err
+					}
+					if f != nil {
+						e.mu.Lock()
+						e.candidate = append(e.candidate, *f)
+						e.mu.Unlock()
+					}
+				}
+				return nil
+			})
+		}
+	}
+	return jobs
+}
+
+func (e *engine) tryWrite(ctx context.Context, p *pair, who string, op spec.Op, c call) (*Finding, error) {
+	if err := e.reset(ctx, p); err != nil {
+		return nil, err
+	}
+	r, err := e.both(ctx, p, who, op, c)
+	if err != nil {
+		return nil, err
+	}
+	f := e.finding(Write, who, op, c, r)
+	if !r[1].OK() {
+		if refused(r[0].Status) && slices.Contains([]int{400, 409, 412, 422}, r[1].Status) {
+			f.Note = "the new version no longer refuses this person, it only calls the request wrong: " + clip(r[1].Body)
+			return &f, nil
+		}
+		return nil, nil
+	}
+	saw := [2]map[string]bool{{}, e.foreign(p, 1, who, r[1])}
+	if r[0].OK() {
+		saw[0] = e.foreign(p, 0, who, r[0])
+	}
+	for n := range saw[1] {
+		if !saw[0][n] {
+			f.Shows = append(f.Shows, n)
+		}
+	}
+	slices.Sort(f.Shows)
+	if !r[0].OK() {
+		if !refused(r[0].Status) {
+			f.Note = "the old version did not say no, it called the request wrong: " + clip(r[0].Body)
+		}
+		return &f, nil
+	}
+	if c.id {
+		changed, unsure, err := e.effect(ctx, p, c.set)
+		if err != nil {
+			return nil, err
+		}
+		if len(changed) > 0 {
+			f.Kind, f.Change = Effect, changed
+			if unsure {
+				f.Note = "the old version changes something for the owner too, but not this"
+			}
+			return &f, nil
+		}
+	}
+	if len(f.Shows) > 0 {
+		f.Kind = Read
+		return &f, nil
+	}
+	return nil, nil
+}
+
+func clip(b []byte) string { return strings.TrimSpace(string(b[:min(len(b), 160)])) }
+
+// confirmJobs repeats every finding from a fresh start.
+func (e *engine) confirmJobs() []job {
+	found := e.candidate
+	e.candidate = nil
+	byName := map[string]spec.Op{}
+	for _, o := range e.ops {
+		byName[opName(o)] = o
+	}
+	var jobs []job
+	for _, f := range found {
+		op := byName[f.Do]
+		jobs = append(jobs, func(ctx context.Context, p *pair) error {
+			for _, c := range e.all(p, op, f.Who) {
+				if c.with != f.With || query(c.path[1]) != query(f.URL) {
+					continue
+				}
+				again := false
+				if op.Method == "GET" {
+					p.dirty = true
+					if err := e.reset(ctx, p); err != nil {
+						return err
+					}
+					r, err := e.both(ctx, p, f.Who, op, c)
+					if err != nil {
+						return err
+					}
+					if r[1].OK() && r[0].Status == f.Old {
+						if len(f.Shows) == 0 {
+							again = !empty(r[1].Body)
+						} else {
+							a, b := e.foreign(p, 0, f.Who, r[0]), e.foreign(p, 1, f.Who, r[1])
+							f.Shows = slices.DeleteFunc(slices.Clone(f.Shows), func(n string) bool { return !b[n] || a[n] && r[0].OK() })
+							again = len(f.Shows) > 0
+						}
+					}
+				} else {
+					g, err := e.tryWrite(ctx, p, f.Who, op, c)
+					if err != nil {
+						return err
+					}
+					again = g != nil && g.Kind == f.Kind
+				}
+				e.settle(f, again)
+				return nil
+			}
+			e.settle(f, false)
+			return nil
+		})
+	}
+	return jobs
+}
+
+func query(u string) string { _, q, _ := strings.Cut(u, "?"); return q }
+
+// settle sorts a repeated finding into opened, unclear or accepted.
+func (e *engine) settle(f Finding, again bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	known := e.visible[f.Who]
+	seen := len(f.Shows) > 0 && !slices.ContainsFunc(f.Shows, func(n string) bool { return !known[n] })
+	switch {
+	case !again:
+		f.Note = "it happened once and not again when repeated"
+	case f.Kind == Write && refused(f.Old) && f.New < 300, f.Kind == Effect && f.Note == "":
+		e.open(f)
+		return
+	case f.Kind == Read && seen:
+		f.Note = "the old version shows this person the same data at another address"
+	case f.Kind == Read:
+		e.open(f)
+		return
+	}
+	e.res.Unclear = append(e.res.Unclear, f)
+}
+
+func (e *engine) open(f Finding) {
+	m, path, _ := strings.Cut(f.Do, " ")
+	for _, a := range e.cfg.Accept {
+		if config.Match(a.Do, m, path) && (len(a.Who) == 0 || slices.Contains(a.Who, f.Who)) {
+			f.Reason = a.Reason
+			e.res.Accepted = append(e.res.Accepted, f)
+			return
+		}
+	}
+	e.res.Opened = append(e.res.Opened, f)
+}
+
+func (e *engine) finish() {
+	for _, op := range e.ops {
+		n := opName(op)
+		if e.works[n] {
+			e.res.Tested = append(e.res.Tested, n)
+		} else {
+			e.res.Untested = append(e.res.Untested, Untested{n, e.why[n]})
+		}
+	}
+	for _, l := range [][]Finding{e.res.Opened, e.res.Unclear, e.res.Accepted} {
+		slices.SortStableFunc(l, func(a, b Finding) int {
+			return cmp.Or(cmp.Compare(a.Do, b.Do), cmp.Compare(slices.Index(e.people, a.Who), slices.Index(e.people, b.Who)), cmp.Compare(a.With, b.With), cmp.Compare(a.URL, b.URL))
+		})
+	}
+}
+
+var moment = regexp.MustCompile(`\d{4}-\d\d-\d\d[T ][\d:.]+(Z|[+-]\d\d:?\d\d)?`)

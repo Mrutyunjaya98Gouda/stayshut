@@ -1,0 +1,104 @@
+# Vikunja, an open source to-do server. OLD and NEW are the two programs, see run.sh.
+version: 1
+api: "{side}.json"
+base: /api/v1
+ready: /api/v1/info
+env:
+  VIKUNJA_DATABASE_TYPE: sqlite
+  VIKUNJA_DATABASE_PATH: "{dir}/v.db"
+  VIKUNJA_FILES_BASEPATH: "{dir}/files"
+  VIKUNJA_SERVICE_ROOTPATH: "{dir}"
+  VIKUNJA_SERVICE_JWTSECRET: only-for-this-test
+  VIKUNJA_SERVICE_SECRET: only-for-this-test-only-for-this-test
+  VIKUNJA_SERVICE_INTERFACE: "127.0.0.1:{port}"
+  VIKUNJA_SERVICE_PUBLICURL: "http://127.0.0.1:{port}/"
+  VIKUNJA_SERVICE_ENABLEREGISTRATION: "true"
+  VIKUNJA_RATELIMIT_ENABLED: "false"
+  VIKUNJA_RATELIMIT_NOAUTHLIMIT: "100000000"
+  VIKUNJA_BACKGROUNDS_ENABLED: "true"
+  VIKUNJA_WEBHOOKS_ENABLED: "true"
+  VIKUNJA_LOG_LEVEL: ERROR
+old: {start: [./old]}
+new: {start: [./new]}
+
+everyone:
+  signup: {do: POST /register, body: {username: "{name}", email: $email, password: made-up-1234}}
+  login: {do: POST /login, body: {username: "{name}", password: made-up-1234}}
+  token: token
+people: {alice: {}, rita: {}, walt: {}, stan: {}}
+sets: {private: alice, shared: alice, rita: rita, walt: walt, stan: stan}
+targets: [private, shared]
+
+samples:
+  - {do: GET /user, save: user}
+  - {do: GET /user, save: username, id: username}
+  - {do: PUT /projects, body: {title: $text, description: $text}}
+  - {do: "PUT /projects/{project}/tasks", body: {title: $text, description: $text, project_id: "{project}"}}
+  - {do: "PUT /projects/{project}/tasks", body: {title: $text, project_id: "{project}"}, save: second}
+  - {do: "PUT /tasks/{task}/comments", body: {comment: $text}}
+  - {do: "PUT /tasks/{task}/attachments", upload: {files: $text}, save: attachment, id: success.0.id}
+  - {do: PUT /labels, body: {title: $text}}
+  - {do: "PUT /tasks/{task}/labels", body: {label_id: "{label}"}, save: skipped, id: label_id}
+  - {do: "GET /projects/{project}/views", save: view, id: "[view_kind=kanban].id"}
+  - {do: "PUT /projects/{project}/views", body: {title: $text, view_kind: list, project_id: "{project}"}}
+  - {do: "PUT /projects/{project}/views/{view}/buckets", body: {title: $text, project_view_id: "{view}"}}
+  - {do: "PUT /projects/{project}/shares", body: {name: $text, permission: 2, sharing_type: 1}}
+  - do: "PUT /projects/{project}/webhooks"
+    body: {target_url: "https://example.invalid/$text", events: [task.created], secret: $text, basic_auth_user: $text, basic_auth_password: $text}
+  - {do: PUT /teams, body: {name: $text, description: $text}}
+  - {do: PUT /filters, body: {title: $text, filters: {filter: done = false}}}
+  - {do: "PUT /projects/{project}/backgrounds/upload", upload: {background: png}}
+  - {do: "PUT /tasks/{task}/reactions", body: {value: x}}
+  - {do: "PUT /subscriptions/project/{project}"}
+  - {do: "PUT /tasks/{task}/assignees", body: {user_id: "{user}"}}
+  - {do: "PUT /tasks/{task}/relations", body: {other_task_id: "{second}", relation_kind: related, task_id: "{task}"}}
+  - {do: "POST /projects/{project}/views/{view}/buckets/{bucket}/tasks", body: {task_id: "{task}"}}
+  - {do: "POST /tasks/{task}/position", body: {position: 5, project_view_id: "{view}", task_id: "{task}"}}
+  - {do: "POST /tasks/{task}", body: {title: $text, project_id: "{project}"}}
+  - {do: "POST /projects/{project}", body: {title: $text, parent_project_id: 0}}
+
+  - {do: PUT /labels, body: {title: $text}, save: spare}
+  - {do: PUT /tokens, body: {title: $text, expires_at: "2099-01-01T00:00:00Z", permissions: {tasks: [read_one]}}, save: token}
+
+# Bodies that work, for operations that the samples do not cover.
+examples:
+  - {do: PUT /filters, body: {title: stayshut, filters: {filter: done = false}}}
+  - {do: "POST /filters/{filter}", body: {title: stayshut, filters: {filter: done = false}}}
+  - {do: "PUT /tasks/{task}/labels", body: {label_id: "{spare}"}}
+  - {do: "PUT /tasks/{task}/comments", body: {comment: stayshut}}
+  - {do: "POST /tasks/{task}/comments/{comment}", body: {comment: stayshut}}
+  - {do: "PUT /tasks/{task}/relations", body: {other_task_id: "{second}", relation_kind: blocking, task_id: "{task}"}}
+  - {do: "POST /tasks/bulk", body: {task_ids: ["{task}"], fields: [done], values: {done: true}}}
+  - {do: "POST /projects/{project}/webhooks/{webhook}", body: {target_url: "https://example.invalid/new", events: [task.created]}}
+  - {do: "PUT /teams/{team}/members", body: {username: stan}}
+  - {do: PUT /user/settings/webhooks, body: {target_url: "https://example.invalid/new", events: [task.reminder.fired]}}
+
+links:
+  - {as: alice, do: "PUT /tasks/{shared.task}/relations", body: {other_task_id: "{private.task}", relation_kind: subtask, task_id: "{shared.task}"}}
+  - {as: alice, do: "POST /projects/{shared.project}", body: {title: "{shared.text}", parent_project_id: "{private.project}"}}
+  - {as: alice, do: "PUT /projects/{shared.project}/users", body: {username: rita, permission: 0}}
+  - {as: alice, do: "PUT /projects/{shared.project}/users", body: {username: walt, permission: 1}}
+
+kinds: {kind: "=tasks", entity: "=project", entityID: project, index: "=1", relationKind: "=related", otherTaskID: second}
+
+skip:
+  - /migration/*
+  - /test/*
+  - /admin/*
+  - /auth/*
+  - /register
+  - /login
+  - /oauth*
+  - /info
+  - /routes
+  - /webhooks/events
+  - "*unsplash*"
+  - "*timezones*"
+  - /user/logout
+  - /user/deletion*
+  - /user/export*
+  - /user/password*
+  - /user/token*
+  - /user/settings/totp*
+  - /user/settings/email
+  - /user/confirm
