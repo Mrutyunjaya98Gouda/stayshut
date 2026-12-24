@@ -1,0 +1,137 @@
+# Gitea, a code hosting server. OLD and NEW are the two programs, see run.sh.
+version: 1
+api: /swagger.v1.json
+base: /api/v1
+ready: /api/v1/version
+old: {start: [sh, ./start.sh, ./old, "{port}", "{dir}"]}
+new: {start: [sh, ./start.sh, ./new, "{port}", "{dir}"]}
+
+everyone:
+  signup: {as: root, do: POST /admin/users, body: {username: "{name}", email: $email, password: made-up-1234, must_change_password: false, visibility: private}}
+  login: {do: "POST /users/{name}/tokens", body: {name: stayshut, scopes: [all]}}
+  basic: made-up-1234
+  token: sha1
+  header: "Authorization: token {token}"
+people:
+  root: {signup: {do: GET /version}} # start.sh makes this administrator
+  alice: {}
+  rita: {}
+  walt: {}
+  stan: {}
+
+# open is a public repository: all may read it, nobody else may change it.
+sets: {private: alice, shared: alice, open: alice, rita: rita, walt: walt, stan: stan}
+targets: [private, shared, open]
+
+samples:
+  - {do: GET /user, save: username, id: login}
+  - {do: GET /user, save: owner, id: login}
+  - {do: POST /user/repos, body: {name: $text, description: $text, private: true, auto_init: true, default_branch: main}, save: repo, id: name}
+  - {do: "GET /repos/{owner}/{repo}", save: repository}
+  - {do: "GET /repos/{owner}/{repo}/branches/main", save: sha, id: commit.id}
+  - {do: "POST /repos/{owner}/{repo}/issues", body: {title: $text, body: $text}, save: issue, id: number}
+  - {do: "POST /repos/{owner}/{repo}/issues", body: {title: $text}, save: second, id: number}
+  - {do: "POST /repos/{owner}/{repo}/issues/{issue}/comments", body: {body: $text}}
+  - {do: "POST /repos/{owner}/{repo}/issues/{issue}/assets", upload: {attachment: $text}}
+  - {do: "POST /repos/{owner}/{repo}/issues/comments/{comment}/assets", upload: {attachment: $text}, save: commentasset}
+  - {do: "POST /repos/{owner}/{repo}/issues/{issue}/times", body: {time: 60}}
+  - {do: "POST /repos/{owner}/{repo}/labels", body: {name: $text, color: "#ff0000"}}
+  - {do: "POST /repos/{owner}/{repo}/issues/{issue}/labels", body: {labels: ["{label}"]}, save: skipped, id: 0.id}
+  - {do: "POST /repos/{owner}/{repo}/milestones", body: {title: $text, description: $text}}
+  - {do: "POST /repos/{owner}/{repo}/releases", body: {tag_name: v1, name: $text, body: $text, draft: true, target_commitish: main}}
+  - {do: "POST /repos/{owner}/{repo}/releases/{release}/assets", upload: {attachment: $text}, save: releaseasset}
+  - {do: "POST /repos/{owner}/{repo}/releases", body: {tag_name: v2, name: $text, body: $text, target_commitish: main}, save: published}
+  - {do: "POST /repos/{owner}/{repo}/hooks", body: {type: gitea, active: false, events: [push], authorization_header: $text, config: {url: "http://127.0.0.1:9/$text", content_type: json, secret: $text}}}
+  - {do: "POST /repos/{owner}/{repo}/branches", body: {new_branch_name: feature}, save: branch, id: name}
+  - {do: "POST /repos/{owner}/{repo}/contents/file.txt", body: {content: c3RheXNodXQ=, message: $text, branch: feature}, save: file, id: content.path}
+  - {do: "POST /repos/{owner}/{repo}/pulls", body: {title: $text, body: $text, head: feature, base: main}, save: pull, id: number}
+  - {do: "POST /repos/{owner}/{repo}/pulls/{pull}/reviews", body: {body: $text, event: COMMENT}}
+  - {do: "POST /repos/{owner}/{repo}/wiki/new", body: {title: Home, content_base64: c3RheXNodXQ=, message: $text}, save: page, id: title}
+  - {do: "POST /repos/{owner}/{repo}/actions/variables/SAMPLE", body: {value: $text}}
+  - {do: "PUT /repos/{owner}/{repo}/actions/secrets/SAMPLE", body: {data: $text}}
+  - {do: "PUT /repos/{owner}/{repo}/topics", body: {topics: [sample]}}
+  - {do: "POST /repos/{owner}/{repo}/issues/{issue}/reactions", body: {content: heart}}
+  - {do: POST /orgs, body: {username: $text, full_name: $text, description: $text, visibility: private}, save: org, id: username}
+  - {do: "POST /orgs/{org}/repos", body: {name: $text, private: true, auto_init: true}, save: orgrepo, id: name}
+  - {do: "POST /orgs/{org}/teams", body: {name: $text, description: $text, permission: read, units: [repo.code, repo.issues]}}
+  - {do: "POST /orgs/{org}/labels", body: {name: $text, color: "#00ff00"}, save: orglabel}
+  - {do: "POST /orgs/{org}/hooks", body: {type: gitea, active: false, events: [push], authorization_header: $text, config: {url: "http://127.0.0.1:9/$text", content_type: json, secret: $text}}, save: orghook}
+  - {do: "POST /orgs/{org}/actions/variables/SAMPLE", body: {value: $text}}
+  - {do: POST /user/hooks, body: {type: gitea, active: false, events: [push], authorization_header: $text, config: {url: "http://127.0.0.1:9/$text", content_type: json, secret: $text}}, save: userhook}
+  - {do: POST /user/applications/oauth2, body: {name: $text, redirect_uris: ["http://127.0.0.1:9/"], confidential_client: true}, save: app}
+
+examples:
+  - {do: "PATCH /repos/{owner}/{repo}", body: {description: stayshut}}
+  - {do: "PATCH /repos/{owner}/{repo}/issues/{issue}", body: {title: stayshut}}
+  - {do: "PATCH /repos/{owner}/{repo}/issues/comments/{comment}", body: {body: stayshut}}
+  - {do: "PATCH /repos/{owner}/{repo}/issues/{issue}/comments/{comment}", body: {body: stayshut}}
+  - {do: "PATCH /repos/{owner}/{repo}/releases/{release}", body: {name: stayshut}}
+  - {do: "PATCH /repos/{owner}/{repo}/milestones/{milestone}", body: {title: stayshut}}
+  - {do: "PATCH /repos/{owner}/{repo}/labels/{label}", body: {name: stayshut}}
+  - {do: "PATCH /repos/{owner}/{repo}/hooks/{hook}", body: {active: false}}
+  - {do: "PATCH /repos/{owner}/{repo}/pulls/{pull}", body: {title: stayshut}}
+  - {do: "POST /repos/{owner}/{repo}/issues/{issue}/dependencies", body: {owner: "{owner}", repo: "{repo}", index: "{second}"}}
+  - {do: "POST /repos/{owner}/{repo}/issues/{issue}/deadline", body: {due_date: "2099-01-01T00:00:00Z"}}
+  - {do: "POST /repos/{owner}/{repo}/statuses/{sha}", body: {state: success, context: stayshut}}
+  - {do: "POST /repos/{owner}/{repo}/tags", body: {tag_name: v3}}
+  - {do: "POST /repos/{owner}/{repo}/pulls/{pull}/merge", body: {Do: merge}}
+  - {do: "POST /repos/{owner}/{repo}/forks", body: {name: stayshut}}
+  - {do: "POST /repos/{owner}/{repo}/tag_protections", body: {name_pattern: v9}}
+  - {do: "POST /repos/{owner}/{repo}/branch_protections", body: {rule_name: main}}
+  - {do: "PUT /repos/{owner}/{repo}/contents/{file}", body: {content: c3RheXNodXQ=, message: stayshut, from_path: README.md}}
+  - {do: "PATCH /orgs/{org}", body: {full_name: stayshut}}
+  - {do: "PATCH /orgs/{org}/labels/{orglabel}", body: {name: stayshut}}
+  - {do: "PATCH /orgs/{org}/hooks/{orghook}", body: {active: false}}
+  - {do: "PATCH /teams/{team}", body: {name: stayshut}}
+
+links:
+  - {as: alice, do: "PATCH /repos/alice/{open.repo}", body: {private: false}}
+  - {as: alice, do: "PUT /repos/alice/{shared.repo}/collaborators/rita", body: {permission: read}}
+  - {as: alice, do: "PUT /repos/alice/{shared.repo}/collaborators/walt", body: {permission: write}}
+  - {as: alice, do: "PUT /teams/{shared.team}/members/rita"}
+
+kinds:
+  collaborator: username
+  user: username
+  target: username
+  ref: sha
+  tag: "=v2"
+  filepath: file
+  pageName: page
+  secretname: "=SAMPLE"
+  variablename: "=SAMPLE"
+  archive: "=main.zip"
+  basehead: "=main...feature"
+  diffType: "=diff"
+  topic: "=other"
+  position: "=1"
+  "* /repos/{}/{}/issues/comments/{}/assets/{} attachment_id": commentasset
+  "* /repos/{}/{}/issues/{}/assets/{} attachment_id": asset
+  "* /repos/{}/{}/releases/{}/assets/{} attachment_id": releaseasset
+  "* /orgs/{}/labels/{} id": orglabel
+  "* /orgs/{}/hooks/{} id": orghook
+  "* /user/hooks/{} id": userhook
+  "* /user/applications/oauth2/{} id": app
+  "* /repositories/{} id": repository
+  "* /teams/{}/repos/{}/{} repo": orgrepo
+  template_owner: owner
+  template_repo: repo
+
+skip:
+  - /admin/*
+  - /activitypub/*
+  - /gitignore/*
+  - /label/*
+  - /licenses*
+  - /markdown*
+  - /markup
+  - /settings/*
+  - "*signing-key*"
+  - "*/runners*"
+  - "*mirror*"
+  - /version
+  - /nodeinfo
+  - /repos/migrate
+  - "*/hooks/git*"
+  - "*gpg_key*"
+  - "* /packages/*"

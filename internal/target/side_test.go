@@ -1,0 +1,152 @@
+package target
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/Mrutyunjaya98Gouda/stayshut/internal/config"
+)
+
+func side(t *testing.T, h http.HandlerFunc) *Side {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Side{base: "/api", proc: &Process{port: port}, headers: map[string]http.Header{"rita": {"X-Who": {"rita"}}}, client: srv.Client(), texts: map[string]int{}, cfg: &config.Config{}}
+}
+
+func TestCall(t *testing.T) {
+	var form url.Values
+	var file, who, origin, path string
+	s := side(t, func(w http.ResponseWriter, r *http.Request) {
+		who, origin, path = r.Header.Get("X-Who"), r.Header.Get("Origin"), r.URL.String()
+		form, file = nil, ""
+		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
+			if err := r.ParseMultipartForm(1 << 20); err != nil {
+				t.Error(err)
+			}
+			f, h, err := r.FormFile("pic")
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			b, _ := io.ReadAll(f)
+			file = h.Filename + " " + string(b[:4])
+		} else if err := r.ParseForm(); err != nil {
+			t.Error(err)
+		}
+		form = r.PostForm
+	})
+	if _, err := s.Call(context.Background(), "rita", "GET", "/x?a=b", Recorded{}); err != nil || who != "rita" || origin != Elsewhere || path != "/api/x?a=b" {
+		t.Errorf("%v %q %q %q", err, who, origin, path)
+	}
+	if _, err := s.Call(context.Background(), "nobody", "POST", "/x", Recorded{Form: url.Values{"a": {"b c"}}}); err != nil || who != "" || origin != "" || form.Get("a") != "b c" {
+		t.Errorf("%v %q %q %v", err, who, origin, form)
+	}
+	if _, err := s.Call(context.Background(), "rita", "POST", "/x", Recorded{Form: url.Values{"a": {"b"}}, Upload: map[string]string{"pic": "png"}}); err != nil || file != "sample.png \x89PNG" || form.Get("a") != "b" {
+		t.Errorf("%v %q %v", err, file, form)
+	}
+}
+
+// The program must never lead StayShut to another computer.
+func TestNoRedirect(t *testing.T) {
+	s := side(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://192.0.2.1/", http.StatusFound)
+	})
+	s.client.CheckRedirect = noRedirect
+	r, err := s.Call(context.Background(), "rita", "GET", "/x", Recorded{})
+	if err != nil || r.Status != 302 {
+		t.Errorf("%v %v", r.Status, err)
+	}
+}
+
+func TestBusy(t *testing.T) {
+	n := 0
+	s := side(t, func(w http.ResponseWriter, _ *http.Request) {
+		if n++; n < 3 {
+			w.WriteHeader(500)
+		}
+	})
+	if r, err := s.Call(context.Background(), "rita", "GET", "/x", Recorded{}); err != nil || r.Status != 200 {
+		t.Errorf("%v %v", r.Status, err)
+	}
+}
+
+func TestFill(t *testing.T) {
+	s := side(t, nil)
+	s.Objects = []Object{{Kind: "note", Set: "mine", ID: "n1"}, {Kind: "note", Set: "mine", ID: "n2"}, {Kind: "note", Set: "other", ID: 7}}
+	for _, x := range []struct {
+		in   string
+		want any
+	}{
+		{"{note}", "n1"}, {"{other.note}", 7}, {"/a/{note}/{other.note}", "/a/n1/7"}, {"{name}", "zoe"}, {"$text", "ssmine001x"}, {"$email", "ssmine002x@example.invalid"}, {"{other.text}!", "ssother001x!"}, {"", ""}, {"{ }", "{ }"},
+	} {
+		if got, err := s.fill(x.in, "zoe", "mine"); err != nil || got != x.want {
+			t.Errorf("%q: %v %v", x.in, got, err)
+		}
+	}
+	for _, bad := range []string{"{none}", "{other.none}"} {
+		if _, err := s.fill(bad, "zoe", "mine"); err == nil {
+			t.Errorf("%q was filled", bad)
+		}
+	}
+	if _, err := s.fill("$text", "zoe", ""); err == nil {
+		t.Error("a text without an owner")
+	}
+}
+
+func TestCopyDir(t *testing.T) {
+	from, to := t.TempDir(), filepath.Join(t.TempDir(), "x")
+	if err := os.MkdirAll(filepath.Join(from, "a/b"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(from, "a/b/c"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("b/c", filepath.Join(from, "a/l")); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyDir(from, to); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(to, "a/l")); err != nil || string(b) != "x" {
+		t.Errorf("%q %v", b, err)
+	}
+	if i, err := os.Stat(filepath.Join(to, "a/b/c")); err != nil || i.Mode().Perm() != 0o600 {
+		t.Errorf("%v %v", i, err)
+	}
+}
+
+// Secrets of the caller, such as the address of a real database, stay out.
+func TestEnvironment(t *testing.T) {
+	t.Setenv("DATABASE_URL", "real")
+	t.Setenv("WANTED", "yes")
+	p, err := newProcess(&config.Config{Pass: []string{"WANTED"}, Env: map[string]string{"A": "all {port}", "B": "all"}}, config.Program{Env: map[string]string{"B": "own"}}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := strings.Join(p.command([]string{"true"}).Env, "\n") + "\n"
+	for _, want := range []string{"WANTED=yes\n", "A=all " + strconv.Itoa(p.port) + "\n", "B=own\n", "PATH="} {
+		if !strings.Contains(env, want) {
+			t.Errorf("%q is missing", want)
+		}
+	}
+	if strings.Contains(env, "DATABASE_URL") {
+		t.Error("the whole environment was passed on")
+	}
+}

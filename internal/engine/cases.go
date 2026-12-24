@@ -83,29 +83,26 @@ type param struct {
 	kinds []string // likely kinds, best first
 }
 
-func paramsOf(path string, kinds map[string]string) []param {
+func paramsOf(op spec.Op, c *config.Config) []param {
 	var out []param
 	prev := ""
-	for _, seg := range strings.Split(path, "/") {
-		m := params.FindStringSubmatch(seg)
-		if m == nil {
+	for _, seg := range strings.Split(op.Path, "/") {
+		all := params.FindAllStringSubmatch(seg, -1)
+		if all == nil {
 			prev = seg
 			continue
 		}
-		p := param{name: m[1]}
-		stem := idTail.ReplaceAllString(m[1], "")
-		if k, ok := kinds[m[1]]; ok {
-			if f, ok := strings.CutPrefix(k, "="); ok {
-				p.fixed, prev = strings.Split(f, "|"), f
-				out = append(out, p)
-				continue
+		for _, m := range all { // several in "{index}.{type}"
+			p := param{name: m[1], kinds: []string{idTail.ReplaceAllString(m[1], ""), prev}}
+			prev = ""
+			if k, ok := c.Kind(op.Method, op.Path, m[1]); ok {
+				if f, ok := strings.CutPrefix(k, "="); ok {
+					p.fixed, prev = strings.Split(f, "|"), f
+				}
+				p.kinds = []string{k}
 			}
-			p.kinds = []string{k}
-		} else {
-			p.kinds = []string{prev, stem}
+			out = append(out, p)
 		}
-		prev = ""
-		out = append(out, p)
 	}
 	return out
 }
@@ -117,7 +114,7 @@ type bodyID struct {
 	list  bool
 }
 
-func bodyIDs(op spec.Op, body any, kinds map[string]string, p pool, set string) []bodyID {
+func bodyIDs(op spec.Op, body any, c *config.Config, p pool, set string) []bodyID {
 	var out []bodyID
 	seen := map[string]bool{}
 	add := func(at []string, key string, list, sure bool) {
@@ -129,7 +126,7 @@ func bodyIDs(op spec.Op, body any, kinds map[string]string, p pool, set string) 
 		if strings.EqualFold(key, "id") {
 			names = []string{at[len(at)-2]}
 		}
-		if x, ok := kinds[key]; ok {
+		if x, ok := c.Kind(op.Method, op.Path, key); ok {
 			if strings.HasPrefix(x, "=") {
 				return
 			}
@@ -168,7 +165,7 @@ func bodyIDs(op spec.Op, body any, kinds map[string]string, p pool, set string) 
 	}
 	walk(body, nil)
 	for _, k := range slices.Sorted(maps.Keys(op.Body)) {
-		if idName.MatchString(k) {
+		if _, ok := p[[2]string{target.Singular(k), set}]; ok || idName.MatchString(k) {
 			add([]string{k}, k, op.Body[k] == "array", false)
 		}
 	}
@@ -206,7 +203,7 @@ func get(v any, at []string) (any, bool) {
 // the operation allows. own is a set of the actor, or empty for nobody. With
 // an empty foreign set, only the plain request with the own things is made.
 func (e *engine) cases(p *pair, op spec.Op, own, foreign string) (out []call, missing string) {
-	ps := paramsOf(op.Path, e.cfg.Kinds)
+	ps := paramsOf(op, e.cfg)
 	key := op.Method + " " + config.Plain(op.Path)
 	basis := cmp.Or(own, foreign)
 	var known [2]target.Recorded
@@ -283,7 +280,7 @@ func (e *engine) cases(p *pair, op spec.Op, own, foreign string) (out []call, mi
 				}
 				c.rec = [2]target.Recorded{{Body: b}, {Body: b}}
 			}
-			ids = bodyIDs(op, c.rec[0].Body, e.cfg.Kinds, p.pool, basis)
+			ids = bodyIDs(op, c.rec[0].Body, e.cfg, p.pool, basis)
 			// The recorded example names things of whoever made it.
 			for _, f := range ids {
 				v, there := get(c.rec[0].Body, f.at)
@@ -312,7 +309,7 @@ func (e *engine) cases(p *pair, op spec.Op, own, foreign string) (out []call, mi
 		if mask == 0 && op.Method != "GET" && foreign != "" && own != "" {
 			for _, f := range ids {
 				v, kind, ok := p.pool.pick(foreign, f.kinds...)
-				if !ok {
+				if mine, _, _ := p.pool.pick(own, f.kinds...); !ok || v == mine {
 					continue
 				}
 				d := c

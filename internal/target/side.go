@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -73,6 +74,8 @@ type Side struct {
 // Elsewhere is the website that every reading request claims to come from.
 const Elsewhere = "https://stayshut.invalid"
 
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
 const maxAnswer = 16 << 20
 
 // Marker finds the texts that StayShut planted. They name the owner's set.
@@ -89,7 +92,7 @@ func New(ctx context.Context, c *config.Config, which, dir string) (*Side, error
 		return nil, err
 	}
 	s := &Side{Name: which, cfg: c, proc: p, Known: map[string]map[string]Recorded{}, Secrets: map[string]Text{}, Texts: map[string]Text{}, Logins: map[string]Reply{}, headers: map[string]http.Header{}, texts: map[string]int{},
-		client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+		client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirect}}
 	if err := s.prepare(ctx); err != nil {
 		return nil, fmt.Errorf("%s version: %w", which, errors.Join(err, s.Close()))
 	}
@@ -198,9 +201,12 @@ func (s *Side) login(ctx context.Context, who string) error {
 	for k, v := range p.Headers {
 		h.Set(k, v)
 	}
+	if p.Basic != "" {
+		h.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(who+":"+p.Basic)))
+	}
 	s.headers[who] = h
 	if p.Signup != nil {
-		if _, _, err := s.do(ctx, *p.Signup, who, who, false); err != nil {
+		if _, _, err := s.do(ctx, *p.Signup, cmp.Or(p.Signup.As, config.Nobody), who, false); err != nil {
 			return err
 		}
 	}
@@ -293,11 +299,15 @@ func (s *Side) do(ctx context.Context, st config.Step, who, set string, sample b
 	if err != nil {
 		return Reply{}, nil, err
 	}
-	filled, err := s.fill(path, who, set)
+	name := who
+	if !sample {
+		name = set // whose sign-up or login this is
+	}
+	filled, err := s.fill(path, name, set)
 	if err != nil {
 		return Reply{}, nil, fmt.Errorf("%s: %w", st.Do, err)
 	}
-	rec, err := s.record(st, who, set)
+	rec, err := s.record(st, name, set)
 	if err != nil {
 		return Reply{}, nil, fmt.Errorf("%s: %w", st.Do, err)
 	}

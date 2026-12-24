@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -58,6 +59,7 @@ type Program struct {
 type Person struct {
 	Signup  *Step             `yaml:"signup"`
 	Login   *Step             `yaml:"login"`
+	Basic   string            `yaml:"basic"`  // password for HTTP basic authentication
 	Token   string            `yaml:"token"`  // where the token is in the answer to the login
 	Header  string            `yaml:"header"` // default "Authorization: Bearer {token}"
 	Headers map[string]string `yaml:"headers"`
@@ -166,14 +168,14 @@ func Parse(b []byte) (*Config, error) {
 	if len(c.People.Keys) == 0 {
 		return nil, errors.New("people is empty")
 	}
-	for _, k := range c.People.Keys {
+	for i, k := range c.People.Keys {
 		p := c.People.Map[k].with(c.Everyone)
 		c.People.Map[k] = p
 		if !name.MatchString(k) || k == Nobody {
 			return nil, fmt.Errorf("people: %q must be 2 to 20 small letters and not %q", k, Nobody)
 		}
-		if p.Login == nil && len(p.Headers) == 0 {
-			return nil, fmt.Errorf("people: %s needs login or headers", k)
+		if p.Login == nil && len(p.Headers) == 0 && p.Basic == "" {
+			return nil, fmt.Errorf("people: %s needs login, basic or headers", k)
 		}
 		if p.Login != nil && p.Token == "" && !p.Cookies {
 			return nil, fmt.Errorf("people: %s needs token (where it is in the answer) or cookies: true", k)
@@ -184,6 +186,9 @@ func Parse(b []byte) (*Config, error) {
 			}
 			if _, _, err := st.Request(); err != nil {
 				return nil, fmt.Errorf("people: %s: %w", k, err)
+			}
+			if st.As != "" && !slices.Contains(c.People.Keys[:i+1], st.As) {
+				return nil, fmt.Errorf("people: %s: %q must be named before", k, st.As)
 			}
 		}
 	}
@@ -247,6 +252,9 @@ func (p Person) with(all Person) Person {
 	if p.Login == nil && len(p.Headers) == 0 {
 		p.Login = all.Login
 	}
+	if p.Basic == "" {
+		p.Basic = all.Basic
+	}
 	if p.Token == "" {
 		p.Token = all.Token
 	}
@@ -258,6 +266,18 @@ func (p Person) with(all Person) Person {
 	}
 	p.Cookies = p.Cookies || all.Cookies
 	return p
+}
+
+// Kind looks up what a parameter or field stands for. A key such as
+// "* /releases/* id" is only for some operations.
+func (c *Config) Kind(method, path, name string) (string, bool) {
+	for _, k := range slices.Sorted(maps.Keys(c.Kinds)) {
+		if f := strings.Fields(k); len(f) == 3 && f[2] == name && Match(f[0]+" "+f[1], method, path) {
+			return c.Kinds[k], true
+		}
+	}
+	k, ok := c.Kinds[name]
+	return k, ok
 }
 
 // Owner names the person behind a set. People own what carries their name.

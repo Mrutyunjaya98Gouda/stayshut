@@ -139,7 +139,7 @@ func (p *Process) start(ctx context.Context) error {
 	p.cmd, p.done = c, done
 	ctx, cancel := context.WithTimeout(ctx, startTimeout)
 	defer cancel()
-	h := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	h := &http.Client{Timeout: 5 * time.Second, CheckRedirect: noRedirect}
 	defer h.CloseIdleConnections()
 	for {
 		r, err := h.Get(fmt.Sprintf("http://127.0.0.1:%d%s", p.port, p.ready))
