@@ -35,6 +35,7 @@ samples:
   - {do: PUT /projects, body: {title: $text, description: $text}}
   - {do: "PUT /projects/{project}/tasks", body: {title: $text, description: $text, project_id: "{project}"}}
   - {do: "PUT /projects/{project}/tasks", body: {title: $text, project_id: "{project}"}, save: second}
+  - {do: "POST /tasks/{task}", body: {title: $text, description: $text, project_id: "{project}"}}
   - {do: "PUT /tasks/{task}/comments", body: {comment: $text}}
   - {do: "PUT /tasks/{task}/attachments", upload: {files: $text}, save: attachment, id: success.0.id}
   - {do: PUT /labels, body: {title: $text}}
@@ -54,7 +55,6 @@ samples:
   - {do: "PUT /tasks/{task}/relations", body: {other_task_id: "{second}", relation_kind: related, task_id: "{task}"}}
   - {do: "POST /projects/{project}/views/{view}/buckets/{bucket}/tasks", body: {task_id: "{task}"}}
   - {do: "POST /tasks/{task}/position", body: {position: 5, project_view_id: "{view}", task_id: "{task}"}}
-  - {do: "POST /tasks/{task}", body: {title: $text, project_id: "{project}"}}
   - {do: "POST /projects/{project}", body: {title: $text, parent_project_id: 0}}
 
   - {do: PUT /labels, body: {title: $text}, save: spare}
@@ -74,12 +74,16 @@ examples:
   - {do: PUT /user/settings/webhooks, body: {target_url: "https://example.invalid/new", events: [task.reminder.fired]}}
 
 links:
-  - {as: alice, do: "PUT /tasks/{shared.task}/relations", body: {other_task_id: "{private.task}", relation_kind: subtask, task_id: "{shared.task}"}}
+  - {as: alice, do: "PUT /tasks/{shared.task}/relations", body: {other_task_id: "{private.second}", relation_kind: subtask, task_id: "{shared.task}"}}
   - {as: alice, do: "POST /projects/{shared.project}", body: {title: "{shared.text}", parent_project_id: "{private.project}"}}
   - {as: alice, do: "PUT /projects/{shared.project}/users", body: {username: rita, permission: 0}}
   - {as: alice, do: "PUT /projects/{shared.project}/users", body: {username: walt, permission: 1}}
 
-kinds: {kind: "=tasks", entity: "=project", entityID: project, index: "=1", relationKind: "=related", otherTaskID: second}
+kinds: {kind: "=tasks", entity: "=project", entityID: project, index: "=1", relationKind: "=related|subtask", otherTaskID: second}
+
+queries:
+  - GET /projects/{}/views/{}/tasks?expand[]=subtasks
+  - GET /tasks?expand[]=subtasks
 
 skip:
   - /migration/*

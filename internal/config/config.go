@@ -18,25 +18,29 @@ import (
 
 // Config is one stayshut.yaml.
 type Config struct {
-	Version  int               `yaml:"version"`
-	API      string            `yaml:"api"`  // address on the running program, or a file
-	Base     string            `yaml:"base"` // put before every address; empty means: from the API description
-	Ready    string            `yaml:"ready"`
-	Env      map[string]string `yaml:"env"`
-	Old      Program           `yaml:"old"`
-	New      Program           `yaml:"new"`
-	Everyone Person            `yaml:"everyone"` // what all people have in common
-	People   Ordered[Person]   `yaml:"people"`
-	Sets     Ordered[string]   `yaml:"sets"`
-	Targets  []string          `yaml:"targets"`
-	Samples  []Step            `yaml:"samples"`
-	Links    []Step            `yaml:"links"`
+	Version int               `yaml:"version"`
+	API     string            `yaml:"api"`  // address on the running program, or a file
+	Base    string            `yaml:"base"` // put before every address; empty means: from the API description
+	Ready   string            `yaml:"ready"`
+	Env     map[string]string `yaml:"env"`
+	// Pass names variables of the caller that the programs may see.
+	Pass     []string        `yaml:"pass"`
+	Old      Program         `yaml:"old"`
+	New      Program         `yaml:"new"`
+	Everyone Person          `yaml:"everyone"` // what all people have in common
+	People   Ordered[Person] `yaml:"people"`
+	Sets     Ordered[string] `yaml:"sets"`
+	Targets  []string        `yaml:"targets"`
+	Samples  []Step          `yaml:"samples"`
+	Links    []Step          `yaml:"links"`
 	// Examples are bodies that work, for operations that no sample uses. They
 	// are not sent while the sample data is made.
 	Examples []Step            `yaml:"examples"`
-	Kinds    map[string]string `yaml:"kinds"` // parameter or field to kind; "=x" is the fixed value x
+	Kinds    map[string]string `yaml:"kinds"` // parameter or field to kind; "=x|y" are the fixed values x and y
 	Skip     []string          `yaml:"skip"`
-	Accept   []Accept          `yaml:"accept"`
+	// Queries are more ways to ask, such as "GET /notes?all=true".
+	Queries []string `yaml:"queries"`
+	Accept  []Accept `yaml:"accept"`
 
 	Dir string `yaml:"-"` // folder of the file
 }
@@ -220,6 +224,11 @@ func Parse(b []byte) (*Config, error) {
 	for _, s := range c.Links {
 		if s.As == "" {
 			return nil, fmt.Errorf("links: %s needs as: who does it", s.Do)
+		}
+	}
+	for _, q := range c.Queries {
+		if f := strings.Fields(q); len(f) != 2 || f[0] != "GET" || !strings.Contains(f[1], "?") {
+			return nil, fmt.Errorf("queries: %q must look like: GET /notes?all=true", q)
 		}
 	}
 	for _, a := range c.Accept {

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,6 +33,7 @@ const (
 type Process struct {
 	prog  config.Program
 	env   map[string]string
+	pass  []string
 	ready string
 	cwd   string
 	dir   string
@@ -82,7 +84,7 @@ func newProcess(c *config.Config, p config.Program, dir string) (*Process, error
 	if ready == "" {
 		ready = "/"
 	}
-	return &Process{prog: p, env: env, ready: ready, cwd: c.Dir, dir: dir, port: port}, os.MkdirAll(filepath.Join(dir, "live"), 0o700)
+	return &Process{prog: p, env: env, pass: c.Pass, ready: ready, cwd: c.Dir, dir: dir, port: port}, os.MkdirAll(filepath.Join(dir, "live"), 0o700)
 }
 
 func (p *Process) fill(s string) string {
@@ -96,7 +98,12 @@ func (p *Process) command(argv []string) *exec.Cmd {
 	}
 	c := exec.Command(a[0], a[1:]...) //nolint:gosec // the person's own configuration names the command
 	c.Dir = p.cwd
-	c.Env = os.Environ()
+	// Not the whole environment: it may name a real database.
+	for _, k := range slices.Concat([]string{"PATH", "HOME", "USER", "LANG", "TMPDIR"}, p.pass) {
+		if v, ok := os.LookupEnv(k); ok {
+			c.Env = append(c.Env, k+"="+v)
+		}
+	}
 	for k, v := range p.env {
 		c.Env = append(c.Env, k+"="+p.fill(v))
 	}

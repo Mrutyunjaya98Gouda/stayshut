@@ -43,6 +43,8 @@ type Finding struct {
 	Change []string `json:"changes,omitempty"` // what changed for the owner
 	Note   string   `json:"note,omitempty"`
 	Reason string   `json:"accepted_because,omitempty"`
+
+	nth int // place among the cases of this person and operation
 }
 
 // Untested is an operation without a verdict.
@@ -53,18 +55,20 @@ type Untested struct {
 
 // Result is the whole comparison.
 type Result struct {
-	Opened     []Finding  `json:"opened"`
-	Unclear    []Finding  `json:"unclear"`
-	Accepted   []Finding  `json:"accepted"`
-	Tested     []string   `json:"tested"`
-	Untested   []Untested `json:"untested"`
-	OnlyNew    []string   `json:"only_in_new"`
-	OnlyOld    []string   `json:"only_in_old"`
-	Skipped    []string   `json:"skipped"`
-	Requests   int        `json:"requests"`
-	Seconds    float64    `json:"seconds"`
-	Restarts   int        `json:"restarts"`
-	PeopleUsed []string   `json:"people"`
+	Opened   []Finding  `json:"opened"`
+	Unclear  []Finding  `json:"unclear"`
+	Accepted []Finding  `json:"accepted"`
+	Tested   []string   `json:"tested"`
+	Untested []Untested `json:"untested"`
+	OnlyNew  []string   `json:"only_in_new"`
+	OnlyOld  []string   `json:"only_in_old"`
+	Skipped  []string   `json:"skipped"`
+	// Unseen are planted texts that no working operation shows to their owner.
+	Unseen     []string `json:"unseen_texts"`
+	Requests   int      `json:"requests"`
+	Seconds    float64  `json:"seconds"`
+	Restarts   int      `json:"restarts"`
+	PeopleUsed []string `json:"people"`
 }
 
 // Options of a run.
@@ -90,6 +94,7 @@ type engine struct {
 	visible   map[string]map[string]bool // person to names of data that the old version shows them
 	candidate []Finding
 	head      map[string]*lost
+	seen      [2]map[string]bool // planted texts that an owner was shown
 }
 
 type pair struct {
@@ -106,7 +111,7 @@ func (p *pair) sides() [2]*target.Side { return [2]*target.Side{p.old, p.fresh} 
 // Run does the comparison.
 func Run(ctx context.Context, c *config.Config, o Options) (res *Result, err error) {
 	start := time.Now()
-	e := &engine{cfg: c, log: o.Log, works: map[string]bool{}, why: map[string]string{}, visible: map[string]map[string]bool{}, head: map[string]*lost{},
+	e := &engine{cfg: c, log: o.Log, works: map[string]bool{}, why: map[string]string{}, visible: map[string]map[string]bool{}, head: map[string]*lost{}, seen: [2]map[string]bool{{}, {}},
 		res: &Result{Opened: []Finding{}, Unclear: []Finding{}, Accepted: []Finding{}, Untested: []Untested{}, Tested: []string{}}}
 	if e.log == nil {
 		e.log = func(string) {}
@@ -167,6 +172,12 @@ func Run(ctx context.Context, c *config.Config, o Options) (res *Result, err err
 		}
 	}
 	e.headers(pairs[0])
+	for m, t := range pairs[0].old.Texts {
+		if slices.Contains(c.Targets, t.Set) && !(e.seen[0][m] && e.seen[1][m]) {
+			e.res.Unseen = append(e.res.Unseen, t.Set+": "+t.Name+" ("+m+")")
+		}
+	}
+	slices.Sort(e.res.Unseen)
 	e.finish()
 	e.res.Seconds = time.Since(start).Seconds()
 	return e.res, nil
@@ -302,7 +313,7 @@ func (e *engine) controls() []job {
 	var jobs []job
 	for _, op := range e.ops {
 		jobs = append(jobs, func(ctx context.Context, p *pair) error {
-			why := ""
+			why, works := "", false
 			for _, set := range e.cfg.Targets {
 				cs, missing := e.cases(p, op, set, "")
 				if len(cs) == 0 {
@@ -318,18 +329,34 @@ func (e *engine) controls() []job {
 				}
 				if r[0].OK() && r[1].OK() {
 					e.noteHeaders(opName(op), r[0].Header, r[1].Header)
-					why = ""
-					break
+					if op.Method == "GET" {
+						e.noteSeen(p, r)
+					}
+					works = true
+					if op.Method != "GET" {
+						break
+					}
+					continue
 				}
 				why = fmt.Sprintf("the owner gets %d from the old and %d from the new version", r[0].Status, r[1].Status)
 			}
 			e.mu.Lock()
 			defer e.mu.Unlock()
-			e.works[opName(op)], e.why[opName(op)] = why == "", why
+			e.works[opName(op)], e.why[opName(op)] = works, why
 			return nil
 		})
 	}
 	return jobs
+}
+
+func (e *engine) noteSeen(p *pair, r [2]target.Reply) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i := range r {
+		for _, m := range target.Marker.FindAllString(string(r[i].Body), -1) {
+			e.seen[i][strings.ToLower(m)] = true
+		}
+	}
 }
 
 // aims lists the foreign sets that a person is tried on.
@@ -389,12 +416,24 @@ func (e *engine) all(p *pair, op spec.Op, who string) []call {
 	var out []call
 	seen := map[string]bool{}
 	for _, t := range e.aims(who) {
-		cs, _ := e.cases(p, op, e.own(who), t)
-		for _, c := range cs {
-			k := c.path[0] + "\n" + short(c.rec[0])
-			if !seen[k] {
-				seen[k] = true
-				out = append(out, c)
+		// Whoever was invited to one set may reach another one through it.
+		from := []string{e.own(who)}
+		if who != config.Nobody {
+			for _, o := range e.aims(who) {
+				if o != t {
+					from = append(from, o)
+				}
+			}
+		}
+		for _, own := range from {
+			cs, _ := e.cases(p, op, own, t)
+			for _, c := range cs {
+				k := c.path[0] + "\n" + short(c.rec[0])
+				if !seen[k] {
+					seen[k] = true
+					c.nth = len(out)
+					out = append(out, c)
+				}
 			}
 		}
 	}
@@ -444,7 +483,7 @@ func empty(b []byte) bool {
 }
 
 func (e *engine) finding(kind, who string, op spec.Op, c call, r [2]target.Reply) Finding {
-	return Finding{Kind: kind, Who: who, Do: opName(op), With: c.with, URL: op.Method + " " + c.path[1], Body: short(c.rec[1]), Old: r[0].Status, New: r[1].Status}
+	return Finding{Kind: kind, Who: who, Do: opName(op), With: c.with, URL: op.Method + " " + c.path[1], Body: short(c.rec[1]), Old: r[0].Status, New: r[1].Status, nth: c.nth}
 }
 
 // foreign names the data of others in an answer.
@@ -563,10 +602,8 @@ func (e *engine) confirmJobs() []job {
 	for _, f := range found {
 		op := byName[f.Do]
 		jobs = append(jobs, func(ctx context.Context, p *pair) error {
-			for _, c := range e.all(p, op, f.Who) {
-				if c.with != f.With || query(c.path[1]) != query(f.URL) {
-					continue
-				}
+			if all := e.all(p, op, f.Who); f.nth < len(all) {
+				c := all[f.nth]
 				again := false
 				if op.Method == "GET" {
 					p.dirty = true
@@ -602,8 +639,6 @@ func (e *engine) confirmJobs() []job {
 	}
 	return jobs
 }
-
-func query(u string) string { _, q, _ := strings.Cut(u, "?"); return q }
 
 // settle sorts a repeated finding into opened, unclear or accepted.
 func (e *engine) settle(f Finding, again bool) {

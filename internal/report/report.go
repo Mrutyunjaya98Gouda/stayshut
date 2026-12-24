@@ -202,6 +202,12 @@ func Check(w io.Writer, r *engine.Result) error {
 	for _, x := range r.Untested {
 		fmt.Fprintf(&b, "     %s (%s)\n", x.Do, x.Why)
 	}
+	if len(r.Unseen) > 0 {
+		fmt.Fprintf(&b, "\nPlanted texts that their owner is never shown. Right for passwords; otherwise a later sample may have replaced them: %d\n", len(r.Unseen))
+		for _, x := range r.Unseen {
+			fmt.Fprintf(&b, "     %s\n", x)
+		}
+	}
 	b.WriteString("\nAdd samples for the ones that matter to you, or name them under skip.\n")
 	_, err := io.WriteString(w, printable(b.String()))
 	return err

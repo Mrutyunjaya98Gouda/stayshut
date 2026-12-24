@@ -23,6 +23,7 @@ type call struct {
 	with string // whose things it names, such as "project of private"
 	set  string // the foreign set it aims at
 	id   bool   // names something by its id
+	nth  int
 }
 
 var (
@@ -77,8 +78,9 @@ func (p pool) pick(set string, names ...string) ([2]any, string, bool) {
 }
 
 type param struct {
-	name, fixed string
-	kinds       []string // likely kinds, best first
+	name  string
+	fixed []string
+	kinds []string // likely kinds, best first
 }
 
 func paramsOf(path string, kinds map[string]string) []param {
@@ -94,7 +96,7 @@ func paramsOf(path string, kinds map[string]string) []param {
 		stem := idTail.ReplaceAllString(m[1], "")
 		if k, ok := kinds[m[1]]; ok {
 			if f, ok := strings.CutPrefix(k, "="); ok {
-				p.fixed, prev = f, f
+				p.fixed, prev = strings.Split(f, "|"), f
 				out = append(out, p)
 				continue
 			}
@@ -222,7 +224,7 @@ func (e *engine) cases(p *pair, op spec.Op, own, foreign string) (out []call, mi
 	}
 	free := 0
 	for _, x := range ps {
-		if x.fixed == "" {
+		if x.fixed == nil {
 			free++
 		}
 	}
@@ -230,7 +232,8 @@ func (e *engine) cases(p *pair, op spec.Op, own, foreign string) (out []call, mi
 		return nil, "too many parameters"
 	}
 	seen := map[string]bool{}
-	for mask := (1 << free) - 1; mask >= 0; mask-- {
+	for round := range rounds(ps) << free {
+		mask, fixed := (1<<free)-1-round%(1<<free), round>>free
 		if foreign == "" && mask != 0 {
 			continue
 		}
@@ -239,8 +242,12 @@ func (e *engine) cases(p *pair, op spec.Op, own, foreign string) (out []call, mi
 		var with []string
 		ok, bit := true, 0
 		for _, x := range ps {
-			v, kind := [2]any{x.fixed, x.fixed}, ""
-			if x.fixed == "" {
+			var v [2]any
+			kind := ""
+			if x.fixed != nil {
+				one := x.fixed[fixed%len(x.fixed)]
+				v, fixed = [2]any{one, one}, fixed/len(x.fixed)
+			} else {
 				from := own
 				if mask>>(free-1-bit)&1 == 1 {
 					from = foreign
@@ -293,14 +300,12 @@ func (e *engine) cases(p *pair, op spec.Op, own, foreign string) (out []call, mi
 		if mask != 0 || free == 0 || foreign == "" {
 			out = append(out, c)
 			if op.Method == "GET" {
-				for _, q := range slices.Sorted(maps.Keys(op.Query)) {
-					for _, v := range op.Query[q] {
-						d := c
-						for i := range d.path {
-							d.path[i] += "?" + url.Values{q: {v}}.Encode()
-						}
-						out = append(out, d)
+				for _, q := range e.queries(op) {
+					d := c
+					for i := range d.path {
+						d.path[i] += "?" + q
 					}
+					out = append(out, d)
 				}
 			}
 		}
@@ -319,6 +324,31 @@ func (e *engine) cases(p *pair, op spec.Op, own, foreign string) (out []call, mi
 		}
 	}
 	return out, missing
+}
+
+// rounds counts the combinations of fixed values.
+func rounds(ps []param) int {
+	n := 1
+	for _, p := range ps {
+		n *= max(1, len(p.fixed))
+	}
+	return n
+}
+
+// queries lists the ways to ask that the API description or the person names.
+func (e *engine) queries(op spec.Op) []string {
+	var out []string
+	for _, q := range slices.Sorted(maps.Keys(op.Query)) {
+		for _, v := range op.Query[q] {
+			out = append(out, url.Values{q: {v}}.Encode())
+		}
+	}
+	for _, x := range e.cfg.Queries {
+		if at, q, _ := strings.Cut(x, "?"); config.Match(at, op.Method, op.Path) {
+			out = append(out, q)
+		}
+	}
+	return out
 }
 
 func (f bodyID) put(r [2]target.Recorded, v [2]any) [2]target.Recorded {
