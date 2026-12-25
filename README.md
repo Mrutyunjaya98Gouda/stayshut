@@ -96,7 +96,8 @@ Measured on real, published flaws: the release with the fix played "old", the on
   flaws found in 5 pairs, plus one real opening that was not on our list, and no false one. 282 operations were tested, 91 to 97
   could not be. The other 4 flaws need a situation that the sample data did not have.
 - Semgrep and EvoMaster found none of the Vikunja flaws. Three small tools with a similar goal were not run.
-- A release compared with itself: silent, for both programs.
+- A release compared with itself: silent for Vikunja. For Gitea the frozen version opened nothing but listed 5 operations wrongly
+  under "unclear"; after a fix, one full run was silent.
 
 Details, the other tools and how to repeat it: [COMPARISON](docs/COMPARISON.md).
 

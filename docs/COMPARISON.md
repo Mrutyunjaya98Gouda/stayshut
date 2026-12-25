@@ -44,6 +44,10 @@ It also found that a writer could link an issue to one in a private repository t
 opening was false. Twice, a stopwatch that moved on by a minute was listed under "unclear". 282 of 467 operations were tested,
 91 to 97 were named as not tested, and the settings leave the others out. A pair took 23 to 35 minutes, two at a time on four cores.
 
+1.25.5 compared with itself: nothing opened, but the frozen version listed 5 operations under "unclear" that were wrong. It gave the
+same commit hash two names. That is fixed. The corrected version
+found nothing in the same comparison, and still finds the five openings above.
+
 ## What others do better
 
 - **Semgrep, CodeQL** and other readers of source code need no running program and no sample data, and find other kinds of flaws.
