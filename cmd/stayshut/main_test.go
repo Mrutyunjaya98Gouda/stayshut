@@ -103,6 +103,10 @@ func TestRun(t *testing.T) {
 	if code != 0 || !json.Valid([]byte(out)) {
 		t.Errorf("%d %s %s", code, out, e)
 	}
+	code, out, e = call("run", "--config", write("d.yaml", "delete"), "--only", "GET /notes*", "--only", "* /folders*")
+	if code != 0 || !strings.Contains(out, "5 operations") || !strings.Contains(out, "Skipped") {
+		t.Errorf("%d %s %s", code, out, e)
+	}
 	code, out, e = call("check", "--config", write("c.yaml", ""))
 	if code != 0 || !strings.Contains(out, "so they can be tested: 11") {
 		t.Errorf("%d %s %s", code, out, e)

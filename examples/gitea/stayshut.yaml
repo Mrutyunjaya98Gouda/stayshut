@@ -13,7 +13,7 @@ everyone:
   token: sha1
   header: "Authorization: token {token}"
 people:
-  root: {signup: {do: GET /version}} # start.sh makes this administrator
+  root: {signup: {do: GET /version}, helper: true} # start.sh makes this administrator
   alice: {}
   rita: {}
   walt: {}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -66,12 +67,8 @@ func (t *tail) String() string {
 }
 
 func newProcess(c *config.Config, p config.Program, dir string) (*Process, error) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	port, err := freePort()
 	if err != nil {
-		return nil, err
-	}
-	port := l.Addr().(*net.TCPAddr).Port
-	if err := l.Close(); err != nil {
 		return nil, err
 	}
 	env := map[string]string{}
@@ -85,6 +82,35 @@ func newProcess(c *config.Config, p config.Program, dir string) (*Process, error
 		ready = "/"
 	}
 	return &Process{prog: p, env: env, pass: c.Pass, ready: ready, cwd: c.Dir, dir: dir, port: port}, os.MkdirAll(filepath.Join(dir, "live"), 0o700)
+}
+
+var ports struct {
+	sync.Mutex
+	taken map[int]bool
+}
+
+// freePort finds a port below those that the system hands out by itself. One
+// of those could be taken by another program while ours is being restarted.
+func freePort() (int, error) {
+	const from, to = 15000, 32000
+	ports.Lock()
+	defer ports.Unlock()
+	for range 200 {
+		n := from + rand.IntN(to-from) //nolint:gosec // no secret
+		if ports.taken[n] {
+			continue
+		}
+		l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(n))
+		if err != nil {
+			continue
+		}
+		if ports.taken == nil {
+			ports.taken = map[int]bool{}
+		}
+		ports.taken[n] = true
+		return n, l.Close()
+	}
+	return 0, errors.New("no free port between 15000 and 32000")
 }
 
 func (p *Process) fill(s string) string {

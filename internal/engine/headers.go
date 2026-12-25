@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -11,6 +12,8 @@ import (
 
 var guards = []string{"Content-Security-Policy", "Strict-Transport-Security", "X-Frame-Options", "X-Content-Type-Options", "Referrer-Policy",
 	"Cross-Origin-Opener-Policy", "Cross-Origin-Resource-Policy", "Cross-Origin-Embedder-Policy", "Permissions-Policy"}
+
+var nonce = regexp.MustCompile(`nonce-[^' ;]+`) // new in every answer
 
 // noteHeaders compares protections that an answer carries.
 func (e *engine) noteHeaders(do string, old, fresh http.Header) {
@@ -26,7 +29,7 @@ func (e *engine) noteHeaders(do string, old, fresh http.Header) {
 		}
 	}
 	for _, g := range guards {
-		a, b := old.Get(g), fresh.Get(g)
+		a, b := nonce.ReplaceAllString(old.Get(g), "nonce"), nonce.ReplaceAllString(fresh.Get(g), "nonce")
 		switch {
 		case a != "" && b == "":
 			add(g, "is gone, it was "+cut(a, 60), true)

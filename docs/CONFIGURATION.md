@@ -43,6 +43,7 @@ targets: [private, shared]
 
 - Instead of `token`: `cookies: true` keeps the cookies of the login. `basic: PASSWORD` uses HTTP basic authentication.
   `headers: {X-Key: abc}` sends fixed headers. `signup: {as: root, ...}` lets another person, named before, create this one.
+  `helper: true` is for an administrator who only prepares things and is not tested.
 - A **set** is one copy of all samples with its owner. **targets** are the sets that others must not reach. Give the other people
   a set too: then their own things can be mixed with foreign ones, and that finds the most.
 - A visitor who is not logged in, `nobody`, is always tested.
@@ -77,6 +78,7 @@ kinds:                      # what a parameter or field stands for, if the name 
   "* /reports/*/files/{} id": reportfile    # only for some operations
 queries: ["GET /notes?all=true"]            # more ways to ask; lists of values in the API description are tried anyway
 skip: [POST /logout, "/admin/*"]            # never sent
+                            # on the command line, --only "* /notes/*" limits a run to a part
 accept:
   - {do: "GET /notes/{id}/comments", who: [rita], reason: "comments are public since version 2"}
   - {do: HEADER /X-Frame-Options, reason: "replaced by the content security policy"}

@@ -132,6 +132,18 @@ func TestAccept(t *testing.T) {
 	}
 }
 
+func TestHelper(t *testing.T) {
+	t.Parallel()
+	r := compare(t, func(c *config.Config) {
+		p := c.People.Map["stan"]
+		p.Helper = true
+		c.People.Map["stan"] = p
+	}, "", "delete")
+	if got := sums(r.Opened); !slices.Equal(got, []string{"write rita DELETE /notes/{note}"}) {
+		t.Errorf("opened %v", got)
+	}
+}
+
 func TestCookieLogin(t *testing.T) {
 	t.Parallel()
 	r := compare(t, func(c *config.Config) {

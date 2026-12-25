@@ -78,6 +78,8 @@ type Options struct {
 	Temp    string
 	// OnlyCheck stops after finding out what can be tested.
 	OnlyCheck bool
+	// Only limits the comparison to operations that match one of these.
+	Only []string
 }
 
 type engine struct {
@@ -115,7 +117,12 @@ func Run(ctx context.Context, c *config.Config, o Options) (res *Result, err err
 	if e.log == nil {
 		e.log = func(string) {}
 	}
-	e.people = append([]string{config.Nobody}, c.People.Keys...)
+	e.people = []string{config.Nobody}
+	for _, k := range c.People.Keys {
+		if !c.People.Map[k].Helper {
+			e.people = append(e.people, k)
+		}
+	}
 	e.res.PeopleUsed = e.people
 	tmp, err := os.MkdirTemp(o.Temp, "stayshut-")
 	if err != nil {
@@ -149,7 +156,7 @@ func Run(ctx context.Context, c *config.Config, o Options) (res *Result, err err
 	if err := context.Cause(ctx); err != nil {
 		return nil, err
 	}
-	e.operations(pairs[0])
+	e.operations(pairs[0], o.Only)
 	if len(e.ops) == 0 {
 		return nil, errors.New("the two versions have no operation in common that is not skipped")
 	}
@@ -270,7 +277,7 @@ func (e *engine) reset(ctx context.Context, p *pair) error {
 
 func opName(o spec.Op) string { return o.Method + " " + o.Path }
 
-func (e *engine) operations(p *pair) {
+func (e *engine) operations(p *pair, only []string) {
 	key := func(o spec.Op) string { return o.Method + " " + config.Plain(o.Path) }
 	inOld, inNew := map[string]bool{}, map[string]bool{}
 	for _, o := range p.old.Spec.Ops {
@@ -278,7 +285,10 @@ func (e *engine) operations(p *pair) {
 	}
 	for _, o := range p.fresh.Spec.Ops {
 		inNew[key(o)] = true
-		skip := slices.ContainsFunc(e.cfg.Skip, func(s string) bool { return config.Match(s, o.Method, o.Path) })
+		named := func(l []string) bool {
+			return slices.ContainsFunc(l, func(s string) bool { return config.Match(s, o.Method, o.Path) })
+		}
+		skip := named(e.cfg.Skip) || len(only) > 0 && !named(only)
 		switch {
 		case skip:
 			e.res.Skipped = append(e.res.Skipped, opName(o))
@@ -331,9 +341,15 @@ func (e *engine) controls() []job {
 				if err := e.reset(ctx, p); err != nil {
 					return err
 				}
-				r, err := e.both(ctx, p, e.cfg.Owner(set), op, cs[0])
-				if err != nil {
-					return err
+				var r [2]target.Reply
+				for _, c := range cs { // a fixed value may fit only some things
+					var err error
+					if r, err = e.both(ctx, p, e.cfg.Owner(set), op, c); err != nil {
+						return err
+					}
+					if r[0].OK() && r[1].OK() {
+						break
+					}
 				}
 				if r[0].OK() && r[1].OK() {
 					e.noteHeaders(opName(op), r[0].Header, r[1].Header)
@@ -497,7 +513,7 @@ func (e *engine) finding(kind, who string, op spec.Op, c call, r [2]target.Reply
 // foreign names the data of others in the answer to a call.
 func (e *engine) foreign(p *pair, i int, who string, c call, r target.Reply) map[string]bool {
 	out := map[string]bool{}
-	sent := strings.ToLower(whole(c.rec[i]))
+	sent := strings.ToLower(c.path[i] + whole(c.rec[i]))
 	s := string(r.Body) + "\n" + r.Header.Get("Location")
 	for _, m := range target.Marker.FindAllStringSubmatch(s, -1) {
 		low := strings.ToLower(m[0])

@@ -42,6 +42,7 @@ const usage = `StayShut: did this change open a door?
 Options for check and run:
   --config FILE    default stayshut.yaml
   --workers N      copies of the two versions at the same time (default: half the processors, at most 4)
+  --only PATTERN   only these operations, such as "* /notes/*"; can be repeated
   --all            list every operation that was not tested
   --json FILE      write the full result ("-" for the screen)
   --sarif FILE     write the result for a code host
@@ -105,6 +106,8 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	all := fs.Bool("all", false, "")
 	jsonTo := fs.String("json", "", "")
 	sarifTo := fs.String("sarif", "", "")
+	var only []string
+	fs.Func("only", "", func(s string) error { only = append(only, s); return nil })
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
@@ -118,7 +121,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
-	r, err := engine.Run(ctx, c, engine.Options{Workers: *workers, OnlyCheck: args[0] == "check", Log: func(s string) { fmt.Fprintln(errOut, "stayshut:", s) }})
+	r, err := engine.Run(ctx, c, engine.Options{Workers: *workers, OnlyCheck: args[0] == "check", Only: only, Log: func(s string) { fmt.Fprintln(errOut, "stayshut:", s) }})
 	if err != nil {
 		return fail(err)
 	}

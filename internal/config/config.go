@@ -64,6 +64,7 @@ type Person struct {
 	Header  string            `yaml:"header"` // default "Authorization: Bearer {token}"
 	Headers map[string]string `yaml:"headers"`
 	Cookies bool              `yaml:"cookies"` // keep the cookies of the login instead of a token
+	Helper  bool              `yaml:"helper"`  // only prepares the sample data, such as an administrator
 }
 
 // Step is one request that prepares the sample data.
