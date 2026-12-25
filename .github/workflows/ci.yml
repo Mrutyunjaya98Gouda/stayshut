@@ -23,7 +23,7 @@ jobs:
       - name: Fuzz everything that reads files or answers
         run: |
           for t in config/FuzzParse spec/FuzzParse target/FuzzPick; do
-            go test "./internal/${t%/*}" -run '^$' -fuzz "^${t#*/}\$" -fuzztime 20s
+            go test "./internal/${t%/*}" -run '^$' -fuzz "^${t#*/}\$" -fuzztime 20s -fuzzminimizetime 1s
           done
       - name: Known weaknesses in Go or in a dependency
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
