@@ -2,7 +2,9 @@ package target
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/Mrutyunjaya98Gouda/stayshut/internal/config"
+	"github.com/Mrutyunjaya98Gouda/stayshut/internal/spec"
 )
 
 func side(t *testing.T, h http.HandlerFunc) *Side {
@@ -27,7 +30,7 @@ func side(t *testing.T, h http.HandlerFunc) *Side {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Side{base: "/api", proc: &Process{port: port}, headers: map[string]http.Header{"rita": {"X-Who": {"rita"}}}, client: srv.Client(), texts: map[string]int{}, cfg: &config.Config{}}
+	return &Side{base: "/api", proc: &Process{port: port}, headers: map[string]http.Header{"rita": {"X-Who": {"rita"}}}, client: srv.Client(), texts: map[string]int{}, times: map[string]int{}, Spec: &spec.Spec{Ops: []spec.Op{{Method: "POST", Path: "/files/{name}"}}}, Known: map[string]map[string]Recorded{}, Secrets: map[string]Text{}, Texts: map[string]Text{}, cfg: &config.Config{}}
 }
 
 func TestCall(t *testing.T) {
@@ -84,6 +87,30 @@ func TestBusy(t *testing.T) {
 	})
 	if r, err := s.Call(context.Background(), "rita", "GET", "/x", Recorded{}); err != nil || r.Status != 200 {
 		t.Errorf("%v %v", r.Status, err)
+	}
+}
+
+// The two versions must give a random value the same name, whatever the order
+// of the fields, and two values from the same kind of request different names.
+func TestSecretNames(t *testing.T) {
+	want := map[string]Text{
+		"aaaaaaaaaaaaaaaaaaaa1": {"rita", "POST /files/{} .commit.sha"},
+		"aaaaaaaaaaaaaaaaaaaa2": {"rita", "POST /files/{} .commit.sha (2)"},
+	}
+	for range 30 {
+		n := 0
+		s := side(t, func(w http.ResponseWriter, r *http.Request) {
+			n++
+			fmt.Fprintf(w, `{"last":{"sha":"aaaaaaaaaaaaaaaaaaaa%d"},"commit":{"sha":"aaaaaaaaaaaaaaaaaaaa%d"}}`, n, n)
+		})
+		for _, f := range []string{"a", "b"} {
+			if _, _, err := s.do(context.Background(), config.Step{Do: "POST /files/" + f}, "rita", "rita", true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !maps.Equal(s.Secrets, want) {
+			t.Fatal(s.Secrets)
+		}
 	}
 }
 

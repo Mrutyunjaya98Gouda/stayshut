@@ -69,6 +69,7 @@ type Side struct {
 	headers map[string]http.Header
 	client  *http.Client
 	texts   map[string]int
+	times   map[string]int // how often a set used an operation for its sample data
 }
 
 // Elsewhere is the website that every reading request claims to come from.
@@ -91,7 +92,7 @@ func New(ctx context.Context, c *config.Config, which, dir string) (*Side, error
 	if err != nil {
 		return nil, err
 	}
-	s := &Side{Name: which, cfg: c, proc: p, Known: map[string]map[string]Recorded{}, Secrets: map[string]Text{}, Texts: map[string]Text{}, Logins: map[string]Reply{}, headers: map[string]http.Header{}, texts: map[string]int{},
+	s := &Side{Name: which, cfg: c, proc: p, Known: map[string]map[string]Recorded{}, Secrets: map[string]Text{}, Texts: map[string]Text{}, Logins: map[string]Reply{}, headers: map[string]http.Header{}, texts: map[string]int{}, times: map[string]int{},
 		client: &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 8}, Timeout: 30 * time.Second, CheckRedirect: noRedirect}}
 	if err := s.prepare(ctx); err != nil {
 		return nil, fmt.Errorf("%s version: %w", which, errors.Join(err, s.Close()))
@@ -331,12 +332,17 @@ func (s *Side) do(ctx context.Context, st config.Step, who, set string, sample b
 	if sample {
 		key := m + " " + config.Plain(s.Spec.Find(m, path))
 		s.know(key, set, rec, false)
+		s.times[set+" "+key]++
+		nth := ""
+		if n := s.times[set+" "+key]; n > 1 {
+			nth = fmt.Sprintf(" (%d)", n)
+		}
 		Leaves(v, func(p string, x any) {
 			if t, ok := x.(string); ok && random.MatchString(t) && !Marker.MatchString(t) {
 				if old, ok := s.Secrets[t]; ok && old.Set != set {
 					s.Secrets[t] = Text{Name: old.Name} // tells nobody apart
 				} else if !ok {
-					s.Secrets[t] = Text{set, key + " " + p}
+					s.Secrets[t] = Text{set, key + " " + p + nth}
 				}
 			}
 		})

@@ -40,7 +40,7 @@ var Flaws = map[string]string{
 	"unvalidated": "the check for the folder comes after the check of the title",
 }
 
-// Expire is no door: logins end after half a second. A comparison would then
+// Expire is no door: logins end after three seconds. A comparison would then
 // see nothing but refusals.
 const Expire = "expire"
 
@@ -125,7 +125,7 @@ func (s *server) handle(f func(*request) (any, error)) http.HandlerFunc {
 		if c, err := r.Cookie("session"); err == nil && q.who == "" {
 			q.who = s.Tokens[c.Value]
 		}
-		if s.flaws[Expire] && time.Since(s.Began) > 500*time.Millisecond {
+		if s.flaws[Expire] && time.Since(s.Began) > 3*time.Second {
 			q.who = ""
 		}
 		q.id, _ = strconv.Atoi(r.PathValue("id"))

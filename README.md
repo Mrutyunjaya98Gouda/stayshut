@@ -92,7 +92,9 @@ Measured on real, published flaws: the release with the fix played "old", the on
 - **Vikunja**, a to-do server: 19 flaws that can be reproduced. The first prototype, frozen before the test, found 8 of the 13 in
   releases it had never seen. After improving the tool and the settings, 17 of 19 are reported as opened and one as unclear.
   That second number is no blind test.
-- **Gitea**, a code hosting server with 467 operations, tool and settings frozen before the test: GTSHORT
+- **Gitea**, a code hosting server with 467 operations, tool and settings frozen before the test: 4 of 8 published
+  flaws found in 5 pairs, plus one real opening that was not on our list, and no false one. 282 operations were tested, 91 to 97
+  could not be. The other 4 flaws need a situation that the sample data did not have.
 - Semgrep and EvoMaster found none of the Vikunja flaws. Three small tools with a similar goal were not run.
 - A release compared with itself: silent, for both programs.
 

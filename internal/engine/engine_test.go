@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Mrutyunjaya98Gouda/stayshut/internal/config"
 	"github.com/Mrutyunjaya98Gouda/stayshut/internal/demo"
@@ -215,7 +216,6 @@ func TestFailures(t *testing.T) {
 		"not skipped":      func(c *config.Config) { c.Skip = []string{"*"} },
 		"did not work any more": func(c *config.Config) {
 			c.New.Env = map[string]string{"STAYSHUT": os.Args[0], "STAYSHUT_FLAWS": demo.Expire}
-			c.Queries = []string{"GET /notes?a=1"}
 		},
 		"answered 404": func(c *config.Config) { c.API = "/nowhere" },
 	} {
@@ -229,7 +229,12 @@ func TestFailures(t *testing.T) {
 			c.New.Env = c.Old.Env
 			change(c)
 			dir := t.TempDir()
-			_, err = Run(context.Background(), c, Options{Workers: 2, Temp: dir})
+			log := func(s string) {
+				if strings.HasPrefix(want, "did not work") && strings.HasPrefix(s, "changing") {
+					time.Sleep(4 * time.Second) // until the logins have ended, on any machine
+				}
+			}
+			_, err = Run(context.Background(), c, Options{Workers: 2, Temp: dir, Log: log})
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("got %v", err)
 			}

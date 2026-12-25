@@ -26,7 +26,23 @@ sample data has no such case. 2.7.0 compared with itself: silent.
 
 ### Gitea
 
-GTLONG
+Five pairs of releases, eight published flaws chosen by title. The tool and the settings were frozen before the first comparison,
+and the settings have not been improved since, so this is the honest number for a program that StayShut has never seen: **4 of 8**.
+
+| Flaw | Pair | Result |
+|---|---|---|
+| 37w2, permissions in a private organisation | 1.25.5 to 1.25.4 | found |
+| qm72, deleting a time entry through another issue | 1.25.5 to 1.25.4 | found |
+| x92v, draft releases shown to readers | 1.25.5 to 1.25.4 | found |
+| v73x, labels of a private organisation | 1.26.3 to 1.26.2 | found |
+| fhq3, tracked times shown after access ended | 1.25.5 to 1.25.4 | missed |
+| hgr3, access that was taken away again | 1.25.4 to 1.25.3 | missed |
+| cm54, deleting a release with a protected tag | 1.25.2 to 1.25.1 | missed: no protected tag in the sample data |
+| 3fwp, a person who may only use a part of a repository | 1.26.2 to 1.26.1 | missed: no such person in the sample data |
+
+It also found that a writer could link an issue to one in a private repository they may not see (1.25.2 to 1.25.1). No reported
+opening was false. Twice, a stopwatch that moved on by a minute was listed under "unclear". 282 of 467 operations were tested,
+91 to 97 were named as not tested, and the settings leave the others out. A pair took 23 to 35 minutes, two at a time on four cores.
 
 ## What others do better
 

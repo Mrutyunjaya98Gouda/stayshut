@@ -5,6 +5,8 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -29,8 +31,8 @@ func Leaves(v any, f func(path string, v any)) { leaves(v, "", f) }
 func leaves(v any, p string, f func(string, any)) {
 	switch x := v.(type) {
 	case map[string]any:
-		for k, y := range x {
-			leaves(y, p+"."+k, f)
+		for _, k := range slices.Sorted(maps.Keys(x)) { // always the same order, names depend on it
+			leaves(x[k], p+"."+k, f)
 		}
 	case []any:
 		for _, y := range x {
