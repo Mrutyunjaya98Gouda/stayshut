@@ -3,6 +3,7 @@
 # expected door is missing, if another one shows up, or if a release differs
 # from itself.
 set -u
+export LC_ALL=C
 cd "$(dirname "$0")"
 bad=0
 expect() {
@@ -19,5 +20,27 @@ expect() {
 		bad=1
 	fi
 }
-EXPECT
+expect 2.4.0 2.3.0 <<'END'
+DELETE /projects/{project}/views/{id}
+HEADER /X-Content-Type-Options
+POST /projects/{id}
+POST /projects/{projectID}/views/{view}/buckets/{bucketID}
+POST /projects/{project}/views/{view}/buckets/{bucket}/tasks
+PUT /projects/{projectID}/duplicate
+END
+expect 2.6.0 2.5.0 <<'END'
+DELETE /tasks/{taskID}/relations/{relationKind}/{otherTaskID}
+GET /projects/{id}/views/{view}/tasks
+GET /projects/{project}/shares/{share}
+GET /tasks
+POST /tasks/{id}/position
+PUT /projects/{id}/teams
+END
+expect 2.3.0 2.2.2 <<'END'
+GET /labels/{id}
+POST /projects/{id}
+PUT /tasks/{task}/labels
+END
+expect 2.7.0 2.7.0 <<'END'
+END
 exit $bad

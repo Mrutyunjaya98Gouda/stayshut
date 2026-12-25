@@ -3,3 +3,5 @@
 /examples/*/old
 /examples/*/new
 /examples/*/[0-9]*
+/examples/*/result.json
+/examples/*/log.txt

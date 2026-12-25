@@ -12,11 +12,21 @@ reproduced by hand on these releases and do not count, so 19 are left.
 | Tool | Found of 19 | Notes |
 |---|---|---|
 | StayShut, prototype, settings frozen before the test | 6 of 6 for tuning, **8 of 13 held back** | The honest number for a program it has not seen |
-| StayShut 0.1.0 with improved settings | VIKNOW | Settings and tool were improved after looking at the misses, so this is no blind test |
+| StayShut 0.1.0 with improved settings | 17 opened, 1 unclear, 1 missed | Settings and tool were improved after looking at the misses, so this is no blind test |
 | Semgrep 1.190.0 | 0 | Rule packs for Go, secrets and security. Only findings that are new in the flawed release count |
 | EvoMaster (black box, 6 minutes per release, 4 people) | 0 | It reports other access problems, such as answers that betray that something exists |
 
-GITEA
+### Vikunja in detail
+
+Eight comparisons, 70 to 140 seconds each with one worker. "Opened" held 29 findings. All come from a real difference between
+the releases: the 17 reports, several more doors that no report on our list describes (for example, a comment can be
+changed through a wrong task), and a lost `X-Content-Type-Options`. One of them is only an echo of another flaw: Alice sees the task that
+a stranger linked to hers. Missed: pjr3, which needs one project inside another with different rights for the same person. The
+sample data has no such case. 2.7.0 compared with itself: silent.
+
+### Gitea
+
+GTLONG
 
 ## What others do better
 

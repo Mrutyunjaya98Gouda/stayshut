@@ -89,7 +89,12 @@ finding is repeated from a fresh start before it is reported.
 
 Measured on real, published flaws: the release with the fix played "old", the one before it "new".
 
-RESULTS
+- **Vikunja**, a to-do server: 19 flaws that can be reproduced. The first prototype, frozen before the test, found 8 of the 13 in
+  releases it had never seen. After improving the tool and the settings, 17 of 19 are reported as opened and one as unclear.
+  That second number is no blind test.
+- **Gitea**, a code hosting server with 467 operations, tool and settings frozen before the test: GTSHORT
+- Semgrep and EvoMaster found none of the Vikunja flaws. Three small tools with a similar goal were not run.
+- A release compared with itself: silent, for both programs.
 
 Details, the other tools and how to repeat it: [COMPARISON](docs/COMPARISON.md).
 
