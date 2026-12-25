@@ -12,10 +12,10 @@ reviewed. There has been no independent security review by people, and nobody ou
 | 5. Failure | Passed | Program that does not start, refused login, sample that fails, missing description, Ctrl+C: each ends with code 2 and leaves nothing behind. The same for logins that end, data that does not come back and too many requests |
 | 6. Build | Passed | One dependency, locked. `build.sh` gives the same bytes twice |
 | 7. CI | Passed | Green on its first run, 25 December 2026, on x86 and ARM: tests with the race detector, fuzzing, the build twice, and the four Vikunja pairs |
-| 8. Supply chain | Open | Actions pinned, SBOM, checksums. `govulncheck` finds nothing. CodeQL has not run: the workflow skips private repositories. The release workflow has not run either |
+| 8. Supply chain | Open | Actions pinned, SBOM, checksums. `govulncheck` finds nothing. CodeQL and the release workflow first run when the repository is public; [the Actions tab](https://github.com/Mrutyunjaya98Gouda/stayshut/actions) shows the results |
 | 9. Operation | Open | Tested only as a command by hand, not in the pull requests of a real team. The example for GitHub in the README has not run yet |
 | 10. Performance | Open | Vikunja (110 operations) takes 1 to 2 minutes, Gitea (282 of its operations) 17 to 35 minutes, Memos (44) 20 seconds. Each accepted change means a restart, and Gitea needs half a second for it. `--only` limits a run to a part. For a pull request on a large program that is still slow |
-| 11. Release | Open | Nothing is released |
+| 11. Release | Open | 0.1.0 is the first beta. There is no stable release |
 | 12. Documentation | Open | Written, but nobody except its author has followed it |
 
 ## Not tested
