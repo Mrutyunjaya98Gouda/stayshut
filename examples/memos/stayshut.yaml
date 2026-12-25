@@ -1,0 +1,44 @@
+# Memos, a notes server. OLD and NEW are the two programs, see run.sh.
+version: 1
+api: "{side}.yaml"
+ready: /api/v1/instance/profile
+old: {start: [./start.sh, ./old, "{port}", "{dir}"]}
+new: {start: [./start.sh, ./new, "{port}", "{dir}"]}
+everyone:
+  signup: {do: POST /api/v1/users, as: root, body: {username: "{name}", password: made-up-1234, email: $email, role: USER, state: NORMAL}}
+  login: {do: POST /api/v1/auth/sessions, body: {passwordCredentials: {username: "{name}", password: made-up-1234}}}
+  cookies: true
+people:
+  root: {helper: true, signup: {do: POST /api/v1/users, body: {username: root, password: made-up-1234, role: HOST}}}
+  alice: {}
+  rita: {}
+  stan: {}
+sets: {private: alice, shared: alice, rita: rita, stan: stan}
+targets: [private, shared]
+samples:
+  - {do: GET /api/v1/auth/sessions/current, save: user, id: user.name}
+  - {do: POST /api/v1/memos, body: {content: $text, visibility: PRIVATE, state: NORMAL}, id: name}
+  - {do: POST /api/v1/memos, body: {content: $text, visibility: PRIVATE, state: NORMAL}, id: name, save: second}
+  - {do: "POST /api/v1/memos/{memo}/comments", body: {content: $text, visibility: PRIVATE, state: NORMAL}, id: name, save: comment}
+  - {do: POST /api/v1/attachments, body: {filename: $text, type: text/plain, content: aGFsbG8=, memo: "{memo}"}, id: name}
+  - {do: "POST /api/v1/memos/{memo}/reactions", body: {name: "{memo}", reaction: {contentId: "{memo}", reactionType: "👍"}}, id: name}
+  - {do: "PATCH /api/v1/memos/{memo}/relations", body: {name: "{memo}", relations: [{memo: {name: "{memo}"}, relatedMemo: {name: "{second}"}, type: REFERENCE}]}}
+  - {do: "POST /api/v1/users/{user}/webhooks", body: {url: "https://example.invalid/$text", displayName: $text}, id: name}
+  - {do: "POST /api/v1/users/{user}/shortcuts", body: {title: $text, filter: 'content.contains("a")'}, id: name}
+  - {do: "POST /api/v1/users/{user}/accessTokens", body: {description: $text}, id: name, save: accesstoken}
+  - {do: "GET /api/v1/users/{user}/sessions", save: session, id: sessions.0.name}
+examples:
+  - {do: POST /api/v1/users, body: {username: fresh, password: made-up-1234, role: USER, state: NORMAL}}
+  - {do: "POST /api/v1/memos/{memo}/reactions", body: {name: "{memo}", reaction: {contentId: "{memo}", reactionType: "🎉"}}}
+  - {do: "PATCH /api/v1/memos/{memo}?updateMask=content", body: {name: "{memo}", content: changed}}
+  - {do: "PATCH /api/v1/memos/{memo}/attachments", body: {name: "{memo}", attachments: [{name: "{attachment}"}]}}
+  - {do: "PATCH /api/v1/attachments/{attachment}?updateMask=filename", body: {name: "{attachment}", filename: changed.txt}}
+  - {do: "PATCH /api/v1/users/{user}?updateMask=display_name", body: {name: "{user}", displayName: changed}}
+  - {do: "PATCH /api/v1/users/{user}/shortcuts/{shortcut}?updateMask=title", body: {title: changed, filter: 'content.contains("b")'}}
+  - {do: "PATCH /api/v1/users/{user}/webhooks/{webhook}?updateMask=displayName", body: {displayName: changed}}
+  - {do: "PATCH /api/v1/users/{user}/settings/{setting}?updateMask=memoVisibility", body: {name: "{user}/settings/GENERAL", generalSetting: {memoVisibility: PUBLIC}}}
+links:
+  - {as: alice, do: "PATCH /api/v1/memos/{shared.memo}?updateMask=visibility", body: {name: "{shared.memo}", visibility: PROTECTED}}
+kinds: {setting: "=GENERAL|WEBHOOKS", instance: "=settings"}
+skip:
+  - POST /api/v1/auth/sessions

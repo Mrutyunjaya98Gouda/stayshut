@@ -28,6 +28,8 @@ sample data has no such case. 2.7.0 compared with itself: silent.
 
 Five pairs of releases, eight published flaws chosen by title. The tool and the settings were frozen before the first comparison,
 and the settings have not been improved since, so this is the honest number for a program that StayShut has never seen: **4 of 8**.
+Of three conditions written down before the test, two were met (at least 3 found, few false alarms). The third, silence when a
+release is compared with itself, was not met cleanly: see below.
 
 | Flaw | Pair | Result |
 |---|---|---|
@@ -48,6 +50,23 @@ opening was false. Twice, a stopwatch that moved on by a minute was listed under
 same commit hash two names. That is fixed. The corrected version
 found nothing in the same comparison, and still finds the five openings above.
 
+### Memos
+
+A third program, chosen and tested by a separate reviewer: 0.25.3 to 0.25.2, four published flaws known by title only. While the
+settings were written, StayShut itself had to learn two general things: names such as `notes/5`, and queries that an operation
+needs. Then both were frozen, and the releases were compared once. All openings were repeated by hand.
+
+| Flaw | Result |
+|---|---|
+| CVE-2025-65796, reactions of others can be deleted | found |
+| CVE-2025-65798, attachments of others can be changed | found, through the memo they hang on |
+| CVE-2025-65797, sign-in providers can be changed | missed: `/identityProviders` was renamed to `/identity-providers` |
+| CVE-2025-65795, accounts can be created | missed: it needs a server with sign-up switched off |
+
+It also found that relations of the memos of others can be changed. No opening was false. Two entries under "unclear" were wrong,
+because the id that a person may choose for a new memo was taken for an existing one. That is fixed; the same run now has none.
+0.25.3 compared with itself: silent. 44 operations were tested, 5 not, 19 seconds.
+
 ## What others do better
 
 - **Semgrep, CodeQL** and other readers of source code need no running program and no sample data, and find other kinds of flaws.
@@ -66,4 +85,4 @@ not run either.
 
 ## Repeat it
 
-`examples/vikunja/run.sh 2.4.0 2.3.0` and `examples/gitea/run.sh 1.25.5 1.25.4` fetch the releases and compare them.
+`examples/vikunja/run.sh 2.4.0 2.3.0`, `examples/gitea/run.sh 1.25.5 1.25.4` and `examples/memos/run.sh 0.25.3 0.25.2` fetch the releases and compare them.

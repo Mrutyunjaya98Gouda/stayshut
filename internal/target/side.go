@@ -596,8 +596,11 @@ func (s *Side) send(ctx context.Context, method, path string, body []byte, ct st
 			}
 			return Reply{}, s.unanswered(method, path, err)
 		}
-		b, err := io.ReadAll(io.LimitReader(r.Body, maxAnswer))
+		b, err := io.ReadAll(io.LimitReader(r.Body, maxAnswer+1))
 		_ = r.Body.Close()
+		if len(b) > maxAnswer { // foreign data in the rest would go unnoticed
+			err = fmt.Errorf("it is longer than %d MiB", maxAnswer>>20)
+		}
 		if err != nil {
 			return Reply{}, s.unanswered(method, path, err)
 		}

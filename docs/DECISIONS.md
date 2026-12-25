@@ -16,4 +16,6 @@
 9. **No list of operations that "look safe".** What does not work for the owner is shown as not tested.
 10. **A small environment for the program.** A shell often holds the address of a real database. See [SECURITY](../SECURITY.md).
 11. **No AI.** The same input gives the same result, and nothing leaves the computer.
-12. **Linux first.** It is built for Linux. The source also compiles on macOS, where nobody has tried it.
+12. **An error instead of calm.** If too many requests are refused as too many, if the sample data does not come back after a
+    restart, if a part of the program lives on, or if no login can be proven, the exit code is 2. All of these look like closed doors.
+13. **Linux first.** It is built for Linux. The source also compiles on macOS, where nobody has tried it.

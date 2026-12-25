@@ -382,7 +382,7 @@ func (e *engine) both(ctx context.Context, p *pair, who string, op spec.Op, c ca
 // that only reads.
 func (e *engine) sure(ctx context.Context, p *pair, who string, op spec.Op, c call) (r [2]target.Reply, err error) {
 	again := p.used
-	if r, err = e.both(ctx, p, who, op, c); err != nil || r[0].OK() && r[1].OK() || !again {
+	if r, err = e.both(ctx, p, who, op, c); err != nil || r[0].OK() && r[1].OK() || !again || !refused(r[0].Status) && !refused(r[1].Status) {
 		return r, err
 	}
 	p.dirty = true
@@ -398,7 +398,7 @@ func (e *engine) controls() []job {
 	var jobs []job
 	for _, op := range e.ops {
 		jobs = append(jobs, func(ctx context.Context, p *pair) error {
-			why, works := "", false
+			why, works, hopeless := "", false, false
 			for _, set := range e.cfg.Targets {
 				cs, missing := e.cases(p, op, set, "")
 				if len(cs) == 0 {
@@ -411,12 +411,17 @@ func (e *engine) controls() []job {
 				var r [2]target.Reply
 				for _, c := range cs { // a fixed value may fit only some things
 					var err error
-					if r, err = e.sure(ctx, p, e.cfg.Owner(set), op, c); err != nil {
+					ask := e.sure
+					if hopeless { // it failed from a fresh start already
+						ask = e.both
+					}
+					if r, err = ask(ctx, p, e.cfg.Owner(set), op, c); err != nil {
 						return err
 					}
 					if r[0].OK() && r[1].OK() {
 						break
 					}
+					hopeless = true
 				}
 				if r[0].OK() && r[1].OK() {
 					e.noteHeaders(opName(op), r[0].Header, r[1].Header)

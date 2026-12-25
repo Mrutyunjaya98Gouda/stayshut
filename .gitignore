@@ -6,3 +6,6 @@
 /examples/*/result.json
 /examples/*/log.txt
 *.test
+/examples/*/old.yaml
+/examples/*/new.yaml
+/examples/memos/front

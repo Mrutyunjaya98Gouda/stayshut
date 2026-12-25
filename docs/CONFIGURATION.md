@@ -65,6 +65,8 @@ examples:                   # not sent, only bodies that work
 - `$text` and `$email` become unique texts. If one shows up in an answer to somebody else, StayShut knows whose it is.
 - The answer's `id` is remembered under the kind: `POST /notes` gives `{note}`. `save` gives another name, `id` another place
   (`data.0.id`, `[kind=board].id`). `{shared.note}` is the note of the set `shared`.
+- An operation that needs a query gets it here: `do: "PATCH /notes/{note}?fields=title"`. It is used for everybody.
+- Things that are called `notes/5` in an answer and live at `/notes/5` work as they are.
 - A random value in an answer, such as a key for a public link, is followed as well.
 - `upload: {file: png}` sends a small picture.
 - Let no sample replace what an earlier one wrote. `stayshut check` lists planted texts that their owner never sees.
@@ -75,6 +77,7 @@ examples:                   # not sent, only bodies that work
 kinds:                      # what a parameter or field stands for, if the name does not say it
   assignee: user
   format: "=pdf"            # a fixed value; "=pdf|png" tries both
+  owner_note: note          # also a parameter in the query, as in /export?owner_note=5
   "* /reports/*/files/{} id": reportfile    # only for some operations
 queries: ["GET /notes?all=true"]            # more ways to ask; lists of values in the API description are tried anyway
 skip: [POST /logout, "/admin/*"]            # never sent

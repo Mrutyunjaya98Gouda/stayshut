@@ -195,6 +195,13 @@ func TestEndlessAnswer(t *testing.T) {
 	}
 }
 
+func TestHugeAnswer(t *testing.T) {
+	s := side(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(make([]byte, maxAnswer+5)) })
+	if _, err := s.Call(t.Context(), "rita", "GET", "/dump", Recorded{}); err == nil || !strings.Contains(err.Error(), "/dump") {
+		t.Errorf("got %v", err)
+	}
+}
+
 func TestTooManyRequests(t *testing.T) {
 	s := side(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) })
 	if _, err := s.Call(t.Context(), "rita", "GET", "/notes", Recorded{}); err == nil || !strings.Contains(err.Error(), "429") {
