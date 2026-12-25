@@ -373,8 +373,8 @@ func (e *engine) asks(p pool, op spec.Op, foreign, own string) []asked {
 			}
 		}
 		v, kind, ok := p.pick(cmp.Or(foreign, own), kinds...)
-		if !ok {
-			continue
+		if !ok || op.Method != "GET" && !strings.HasSuffix(op.Path, "}") && kind == target.KindOf(op.Path) {
+			continue // POST /notes?note_id=5 chooses the id of a new note
 		}
 		n++
 		a := asked{with: q + " is the " + kind + " of " + cmp.Or(foreign, own)}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/Mrutyunjaya98Gouda/stayshut/internal/config"
 	"github.com/Mrutyunjaya98Gouda/stayshut/internal/demo"
+	"github.com/Mrutyunjaya98Gouda/stayshut/internal/spec"
 	"github.com/Mrutyunjaya98Gouda/stayshut/internal/target"
 )
 
@@ -226,6 +227,28 @@ func TestOneBadStart(t *testing.T) {
 	}
 	if _, err := os.Stat(mark); err != nil || len(r.Opened) == 0 {
 		t.Errorf("%v, opened %v", err, sums(r.Opened))
+	}
+}
+
+func TestAsks(t *testing.T) {
+	e := &engine{cfg: &config.Config{Kinds: map[string]string{"parent": "note", "mode": "=x"}}}
+	p := pool{{"note", "private"}: {1, 2}, {"folder", "private"}: {"f", "g"}}
+	for _, x := range []struct {
+		op   spec.Op
+		want []string
+	}{
+		{spec.Op{Method: "GET", Path: "/export", Asks: []string{"noteId", "page", "folder", "parent", "mode", "user_id"}}, []string{"noteId=1", "folder=f", "parent=1", "folder=f&noteId=1&parent=1"}},
+		{spec.Op{Method: "GET", Path: "/notes", Asks: []string{"id"}}, []string{"id=1"}},
+		{spec.Op{Method: "DELETE", Path: "/notes/{note}/links", Asks: []string{"note_id"}}, []string{"note_id=1"}},
+		{spec.Op{Method: "POST", Path: "/notes", Asks: []string{"note_id", "folder_id"}}, []string{"folder_id=f"}},
+	} {
+		var got []string
+		for _, a := range e.asks(p, x.op, "private", "rita") {
+			got = append(got, a.query[0])
+		}
+		if !slices.Equal(got, x.want) {
+			t.Errorf("%s %s: %q", x.op.Method, x.op.Path, got)
+		}
 	}
 }
 
