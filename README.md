@@ -50,6 +50,27 @@ You need Linux, a program with an OpenAPI or Swagger description, and a command 
 In a pull request, "old" is the main branch and "new" is the change. A door that you open on purpose goes under `accept`, with
 your reason. `--sarif FILE` writes a result that code hosts can show.
 
+For GitHub, with a Go program that serves its API description:
+
+```yaml
+on: pull_request
+permissions: {contents: read}
+jobs:
+  stayshut:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with: {fetch-depth: 0, persist-credentials: false}
+      - run: |
+          go build -o new/server ./cmd/server
+          git worktree add ../base "$(git merge-base HEAD "origin/$GITHUB_BASE_REF")"
+          (cd ../base && go build -o "$GITHUB_WORKSPACE/old/server" ./cmd/server)
+          go install github.com/Mrutyunjaya98Gouda/stayshut/cmd/stayshut@latest
+          "$(go env GOPATH)/bin/stayshut" run
+```
+
+Both versions use the `stayshut.yaml` of the pull request. So a change to it deserves the same look as a change to the code.
+
 [examples/vikunja](examples/vikunja) and [examples/gitea](examples/gitea) are complete settings for two real programs.
 
 ## What it notices

@@ -325,7 +325,7 @@ func (e *engine) both(ctx context.Context, p *pair, who string, op spec.Op, c ca
 	if err := errors.Join(errs[:]...); err != nil {
 		return r, err
 	}
-	if op.Method != "GET" && (r[0].OK() || r[1].OK()) {
+	if op.Method != "GET" && (r[0].OK() || r[1].OK() || max(r[0].Status, r[1].Status) >= 500) { // an error may come half way
 		p.dirty = true
 	}
 	e.mu.Lock()

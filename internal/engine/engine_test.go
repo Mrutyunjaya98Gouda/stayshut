@@ -133,6 +133,24 @@ func TestAccept(t *testing.T) {
 	}
 }
 
+// A program that stores its data outside of {dir} needs commands for that.
+func TestSaveAndRestore(t *testing.T) {
+	t.Parallel()
+	ext := t.TempDir()
+	r := compare(t, func(c *config.Config) {
+		for _, p := range []*config.Program{&c.Old, &c.New} {
+			p.Start[2] = `mkdir -p "$EXT/$1" && exec "$STAYSHUT" demo-server "$1" "$EXT/$1" "$STAYSHUT_FLAWS"`
+			p.Env["EXT"] = ext
+			p.Save = []string{"sh", "-c", `cp "$EXT/$1/notes.json" "$2.json"`, "sh", "{port}", "{saved}"}
+			p.Restore = []string{"sh", "-c", `cp "$2.json" "$EXT/$1/notes.json"`, "sh", "{port}", "{saved}"}
+		}
+	}, "", "delete")
+	if got := sums(r.Opened); !slices.Equal(got, []string{"write rita DELETE /notes/{note}", "write stan DELETE /notes/{note}"}) || len(r.Unclear) > 0 {
+		dump(t, r)
+		t.Errorf("opened %v", got)
+	}
+}
+
 func TestHelper(t *testing.T) {
 	t.Parallel()
 	r := compare(t, func(c *config.Config) {
