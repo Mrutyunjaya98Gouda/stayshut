@@ -48,7 +48,9 @@ opening was false. Twice, a stopwatch that moved on by a minute was listed under
 
 1.25.5 compared with itself: nothing opened, but the frozen version listed 5 operations under "unclear" that were wrong. It gave the
 same commit hash two names. That is fixed. The corrected version
-found nothing in the same comparison, and still finds the five openings above.
+found nothing in the same comparison, and still finds the five openings above. After the separate review, both were repeated in
+full with 3 and 4 workers: the same five openings, one stopwatch under "unclear", nothing at all for 1.25.5 with itself, 17 and 19 minutes.
+These repeats came after the fix, so they are no blind test.
 
 ### Memos
 
