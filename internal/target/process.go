@@ -219,6 +219,8 @@ func (p *Process) stop(ctx context.Context, hurry bool) error {
 	return errors.Join(err, p.gone())
 }
 
+var errAlive = errors.New("something that the program started still answers after it was ended")
+
 // gone makes sure that nothing answers any more. Otherwise all later requests
 // would go to a program that still has the changed data.
 func (p *Process) gone() error {
@@ -231,7 +233,7 @@ func (p *Process) gone() error {
 		_ = c.Close()
 		time.Sleep(20 * time.Millisecond)
 	}
-	return fmt.Errorf("something that %s started still answers on port %d after it was ended; let it run in the foreground, or name a stop command", p.prog.Start[0], p.port)
+	return fmt.Errorf("%w: %s, port %d; let it run in the foreground, or name a stop command", errAlive, p.prog.Start[0], p.port)
 }
 
 func (p *Process) save(ctx context.Context) error {
@@ -248,7 +250,7 @@ func (p *Process) save(ctx context.Context) error {
 // a real program one may fail or hang, so it gets a second chance.
 func (p *Process) restore(ctx context.Context) error {
 	err := p.fresh(ctx, min(startTimeout, 5*time.Second+10*p.usual))
-	if err != nil && ctx.Err() == nil {
+	if err != nil && ctx.Err() == nil && !errors.Is(err, errAlive) {
 		if again := p.fresh(ctx, startTimeout); again != nil {
 			return errors.Join(err, again)
 		}

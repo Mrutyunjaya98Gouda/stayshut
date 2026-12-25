@@ -2,9 +2,11 @@ package target
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -246,5 +248,33 @@ func TestLongNames(t *testing.T) {
 	}
 	if k := s.Known["POST /folders/7/notes"]["rita"]; k.Query == "" {
 		t.Errorf("the query is forgotten: %v", s.Known)
+	}
+}
+
+// A leftover of the program keeps the changed data. A second try must not
+// take its answer for that of a fresh start.
+func TestLeftover(t *testing.T) {
+	p, err := newProcess(&config.Config{Dir: t.TempDir()}, config.Program{Start: []string{"sleep", "60"}}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(p.port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := &http.Server{ReadHeaderTimeout: time.Second}
+	go func() { _ = left.Serve(l) }()
+	defer func() { _ = left.Close() }()
+	if err := p.start(t.Context(), time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyDir(filepath.Join(p.dir, "live"), filepath.Join(p.dir, "saved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.restore(t.Context()); !errors.Is(err, errAlive) {
+		t.Errorf("got %v", err)
+	}
+	if p.cmd != nil {
+		_ = p.stop(t.Context(), true)
 	}
 }

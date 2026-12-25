@@ -113,6 +113,8 @@ Details, the other tools and how to repeat it: [COMPARISON](docs/COMPARISON.md).
 - **Other settings of your program.** A door that opens only with sign-up switched off needs a run with sign-up switched off.
 - **What your sample data does not cover.** `stayshut check` tells you what that is.
 - Web pages without an API description, GraphQL, WebSockets, single sign-on, mail, races, code injection, overload.
+- **Addresses that change data when they are read,** such as `GET /notes/5/archive`. If a thing disappears that way, StayShut notices
+  and works more slowly. Smaller changes it may miss, so name such addresses under `skip`.
 - "No opened door found" is no proof that there is none.
 
 ## Safety

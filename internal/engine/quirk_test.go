@@ -36,6 +36,14 @@ func quirks(dir string, on []string) (http.Handler, error) {
 	}
 	var mu sync.Mutex
 	count := 0
+	// Every fifth start goes half wrong: only the description is served.
+	half := false
+	if has("half") {
+		at := filepath.Join(os.Getenv("STARTS"), "n")
+		b, _ := os.ReadFile(at)
+		_ = os.WriteFile(at, append(b, 'x'), 0o600)
+		half = len(b)%5 == 4
+	}
 	fresh := map[string]bool{} // logins that this process has seen
 	gone := filepath.Join(dir, "logged-out")
 	ask := func(r *http.Request, method, path string) *httptest.ResponseRecorder {
@@ -62,6 +70,10 @@ func quirks(dir string, on []string) (http.Handler, error) {
 				return map[string]any{"get": map[string]any{"parameters": params}}
 			}
 			paths["/about"] = get()
+			if has("archive") || has("archivedoor") {
+				paths["/notes/{note}/archive"] = get()
+				paths["/notes/{note}/secret"] = get()
+			}
 			if has("logout") {
 				paths["/account/logout"] = get()
 			}
@@ -69,6 +81,10 @@ func quirks(dir string, on []string) (http.Handler, error) {
 				paths["/export"] = get(map[string]any{"name": "note_id", "in": "query", "schema": map[string]any{"type": "integer"}})
 			}
 			answer(200, doc)
+			return
+		}
+		if half {
+			answer(503, "not ready")
 			return
 		}
 		if count++; has("limit") && count > 40 {
@@ -93,6 +109,30 @@ func quirks(dir string, on []string) (http.Handler, error) {
 		}
 		if b, err := os.ReadFile(gone); err == nil && auth != "" && strings.Contains(string(b), auth) {
 			r.Header.Del("Authorization")
+		}
+		if id, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/notes/"), "/archive"); ok { // whoever may read it may do this
+			got := ask(r, "GET", "/notes/"+id)
+			if got.Code == 200 {
+				_ = os.WriteFile(filepath.Join(dir, "archived-"+id), nil, 0o600)
+			}
+			answer(got.Code, "done")
+			return
+		}
+		if id, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/notes/"), "/"); id != "" {
+			if _, err := os.Stat(filepath.Join(dir, "archived-"+id)); err == nil {
+				answer(404, "archived")
+				return
+			}
+			if strings.HasSuffix(r.URL.Path, "/secret") { // the door: readers see it too
+				var n struct{ Readers []string }
+				got := ask(r, "GET", "/notes/"+id)
+				_ = json.Unmarshal(got.Body.Bytes(), &n)
+				if got.Code == 200 && len(n.Readers) == 0 && !has("archivedoor") && ask(r, "PUT", "/notes/"+id).Code != 200 {
+					got.Code = 403
+				}
+				answer(got.Code, "only for the owner")
+				return
+			}
 		}
 		switch r.URL.Path {
 		case "/about":
@@ -227,6 +267,35 @@ func TestOneBadStart(t *testing.T) {
 	}
 	if _, err := os.Stat(mark); err != nil || len(r.Opened) == 0 {
 		t.Errorf("%v, opened %v", err, sums(r.Opened))
+	}
+}
+
+// After a start that went half wrong, everything fails. That is no refusal.
+func TestHalfStart(t *testing.T) {
+	t.Parallel()
+	starts := t.TempDir()
+	r, err := quirky(t, func(c *config.Config) { c.New.Env["STARTS"] = starts }, "", "half,delete,list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"read rita GET /notes", "read stan GET /notes", "write rita DELETE /notes/{note}", "write stan DELETE /notes/{note}"}
+	if got := sums(r.Opened); !slices.Equal(got, want) || len(r.Unclear) > 0 {
+		dump(t, r)
+		t.Errorf("opened %v", got)
+	}
+}
+
+// Reading can also take a thing away from everybody. An opening that exists
+// only for this thing must still be found.
+func TestArchiveByReading(t *testing.T) {
+	t.Parallel()
+	r, err := quirky(t, nil, "archive", "archivedoor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sums(r.Opened); !slices.Equal(got, []string{"read rita GET /notes/{note}/secret"}) {
+		dump(t, r)
+		t.Errorf("opened %v", got)
 	}
 }
 

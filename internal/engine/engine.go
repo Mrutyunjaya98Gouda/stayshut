@@ -100,7 +100,9 @@ type engine struct {
 	head      map[string]*lost
 	proof     map[string]proof   // person to a request that needs their login
 	common    []spec.Op          // ops and those left out by --only
-	shown     map[string]shown   // reading operation to what its owner saw
+	shown     map[string]shown   // reading operation and set to what the owner saw
+	careful   bool               // reading some address takes things away
+	harmful   map[string]bool    // these addresses do, so start fresh after them
 	seen      [2]map[string]bool // planted texts that an owner was shown
 }
 
@@ -124,7 +126,8 @@ type pair struct {
 	secrets    [2]map[string]target.Text // without those that are the same everywhere
 	base       map[string]*base
 	dirty      bool
-	used       bool // somebody read something since the last start
+	used       bool // somebody asked something since the last start
+	harmed     bool // by reading an address that takes things away
 }
 
 func (p *pair) sides() [2]*target.Side { return [2]*target.Side{p.old, p.fresh} }
@@ -132,7 +135,7 @@ func (p *pair) sides() [2]*target.Side { return [2]*target.Side{p.old, p.fresh} 
 // Run does the comparison.
 func Run(ctx context.Context, c *config.Config, o Options) (res *Result, err error) {
 	start := time.Now()
-	e := &engine{cfg: c, log: o.Log, works: map[string]bool{}, why: map[string]string{}, visible: map[string]map[string]bool{}, head: map[string]*lost{}, proof: map[string]proof{}, shown: map[string]shown{}, seen: [2]map[string]bool{{}, {}},
+	e := &engine{cfg: c, log: o.Log, works: map[string]bool{}, why: map[string]string{}, visible: map[string]map[string]bool{}, head: map[string]*lost{}, proof: map[string]proof{}, shown: map[string]shown{}, harmful: map[string]bool{}, seen: [2]map[string]bool{{}, {}},
 		res: &Result{Opened: []Finding{}, Unclear: []Finding{}, Accepted: []Finding{}, Untested: []Untested{}, Tested: []string{}}}
 	if e.log == nil {
 		e.log = func(string) {}
@@ -192,6 +195,24 @@ func Run(ctx context.Context, c *config.Config, o Options) (res *Result, err err
 		e.log(phase.what)
 		if err := e.work(ctx, cancel, pairs, phase.jobs()); err != nil {
 			return nil, err
+		}
+		if phase.what[:7] == "reading" {
+			if err := e.harmless(ctx, pairs); err != nil {
+				return nil, err
+			}
+			if e.careful {
+				e.log("reading some address changes the sample data, so this starts again, with a fresh start after each of these")
+				if err := e.findHarmful(ctx, pairs[0]); err != nil {
+					return nil, err
+				}
+				e.candidate = nil
+				if err := e.work(ctx, cancel, pairs, phase.jobs()); err != nil {
+					return nil, err
+				}
+			}
+			for _, p := range pairs {
+				p.dirty = true
+			}
 		}
 		if phase.what[:5] == "check" {
 			for _, p := range pairs {
@@ -306,16 +327,42 @@ func ownSecrets(sides [2]map[string]target.Text) [2]map[string]target.Text {
 }
 
 func (e *engine) reset(ctx context.Context, p *pair) error {
-	if !p.dirty {
+	if !p.dirty && !p.harmed {
 		return nil
 	}
+	for range 3 {
+		if err := e.restart(ctx, p); err != nil {
+			return err
+		}
+		if ok, err := e.awake(ctx, p); ok || err != nil {
+			return err
+		}
+	}
+	return errors.New("after a restart, the program answers its first address, but fails with errors of its own at others; try another address for ready")
+}
+
+// awake is false after a start that went half wrong. The program answers then,
+// but with nothing but errors, which look like closed doors.
+func (e *engine) awake(ctx context.Context, p *pair) (bool, error) {
+	for _, who := range e.people {
+		if _, ok := e.proof[who]; !ok {
+			continue
+		}
+		_, r, err := e.loggedIn(ctx, p, who)
+		p.dirty = p.dirty || failed(r)
+		return !failed(r), err
+	}
+	return true, nil
+}
+
+func (e *engine) restart(ctx context.Context, p *pair) error {
 	var errs [2]error
 	var wg sync.WaitGroup
 	for i, s := range p.sides() {
 		wg.Go(func() { errs[i] = s.Reset(ctx) })
 	}
 	wg.Wait()
-	p.dirty, p.used = false, false
+	p.dirty, p.used, p.harmed = false, false, false
 	e.mu.Lock()
 	e.res.Restarts += 2
 	e.mu.Unlock()
@@ -371,6 +418,7 @@ func (e *engine) both(ctx context.Context, p *pair, who string, op spec.Op, c ca
 		p.dirty = true
 	}
 	p.used = true
+	p.harmed = p.harmed || e.harmful[opName(op)]
 	e.mu.Lock()
 	e.res.Requests += 2
 	e.mu.Unlock()
@@ -382,7 +430,7 @@ func (e *engine) both(ctx context.Context, p *pair, who string, op spec.Op, c ca
 // that only reads.
 func (e *engine) sure(ctx context.Context, p *pair, who string, op spec.Op, c call) (r [2]target.Reply, err error) {
 	again := p.used
-	if r, err = e.both(ctx, p, who, op, c); err != nil || r[0].OK() && r[1].OK() || !again || !refused(r[0].Status) && !refused(r[1].Status) {
+	if r, err = e.both(ctx, p, who, op, c); err != nil || r[0].OK() && r[1].OK() || !again || !refused(r[0].Status) && !refused(r[1].Status) && !failed(r) {
 		return r, err
 	}
 	p.dirty = true
@@ -391,6 +439,8 @@ func (e *engine) sure(ctx context.Context, p *pair, who string, op spec.Op, c ca
 	}
 	return e.both(ctx, p, who, op, c)
 }
+
+func failed(r [2]target.Reply) bool { return max(r[0].Status, r[1].Status) >= 500 }
 
 // controls sends every operation as an owner with their own things. Where that
 // fails, a refusal of others would prove nothing.
@@ -534,6 +584,57 @@ func (e *engine) sees(who string, r target.Reply) bool {
 // Things that stay deleted are refused to everybody, which looks like closed
 // doors.
 func (e *engine) unchanged(ctx context.Context, p *pair) error {
+	n, r, err := e.missing(ctx, p, e.sure)
+	if n != "" && err == nil {
+		err = fmt.Errorf("the sample data did not come back after a restart: %s worked for the owner before, and now it gives %d from the old and %d from the new version, or its texts are gone; does the program store everything in {dir}? If not, it needs save and restore commands", n, r[0].Status, r[1].Status)
+	}
+	return err
+}
+
+// harmless finds out whether reading alone took something away from its owner,
+// as GET /notes/5/archive may do. The others would no longer find it.
+func (e *engine) harmless(ctx context.Context, pairs []*pair) error {
+	for _, p := range pairs {
+		if n, _, err := e.missing(ctx, p, e.both); err != nil {
+			return err
+		} else if n != "" {
+			e.mu.Lock()
+			e.careful = true
+			e.mu.Unlock()
+		}
+	}
+	return nil
+}
+
+// findHarmful tries every address that can be read alone, from a fresh start.
+func (e *engine) findHarmful(ctx context.Context, p *pair) error {
+	for _, op := range e.ops {
+		if op.Method != "GET" || !e.works[opName(op)] {
+			continue
+		}
+		p.dirty = true
+		if err := e.reset(ctx, p); err != nil {
+			return err
+		}
+		for _, set := range e.cfg.Targets {
+			cs, _ := e.cases(p, op, set, "")
+			for _, c := range cs {
+				if _, err := e.both(ctx, p, e.cfg.Owner(set), op, c); err != nil {
+					return err
+				}
+			}
+		}
+		n, _, err := e.missing(ctx, p, e.both)
+		if err != nil {
+			return err
+		}
+		e.harmful[opName(op)] = n != ""
+	}
+	return nil
+}
+
+// missing names the first thing that its owner could read before and can't now.
+func (e *engine) missing(ctx context.Context, p *pair, ask func(context.Context, *pair, string, spec.Op, call) ([2]target.Reply, error)) (string, [2]target.Reply, error) {
 	for _, n := range slices.Sorted(maps.Keys(e.shown)) {
 		x := e.shown[n]
 		who := e.cfg.Owner(x.set)
@@ -544,8 +645,8 @@ func (e *engine) unchanged(ctx context.Context, p *pair) error {
 			time.Sleep(time.Duration(try) * 200 * time.Millisecond) // a search may lag behind
 			for _, c := range cs {
 				var err error
-				if r, err = e.sure(ctx, p, who, x.op, c); err != nil {
-					return err
+				if r, err = ask(ctx, p, who, x.op, c); err != nil {
+					return "", r, err
 				}
 				if r[0].OK() && r[1].OK() {
 					break
@@ -554,17 +655,17 @@ func (e *engine) unchanged(ctx context.Context, p *pair) error {
 			same = r[0].OK() && r[1].OK() && (!x.texts[0] || e.sees(who, r[0])) && (!x.texts[1] || e.sees(who, r[1]))
 		}
 		if !same {
-			return fmt.Errorf("the sample data did not come back after a restart: %s worked for %s before, and now it gives %d from the old and %d from the new version, or its texts are gone; does the program store everything in {dir}? If not, it needs save and restore commands", n, who, r[0].Status, r[1].Status)
+			return n, r, nil
 		}
 	}
-	return nil
+	return "", [2]target.Reply{}, nil
 }
 
 func (e *engine) noteSeen(op spec.Op, set string, r [2]target.Reply) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	who := e.cfg.Owner(set)
-	e.shown[opName(op)] = shown{op, set, [2]bool{e.sees(who, r[0]), e.sees(who, r[1])}}
+	e.shown[opName(op)+" of "+set] = shown{op, set, [2]bool{e.sees(who, r[0]), e.sees(who, r[1])}}
 	for i := range r {
 		for _, m := range target.Marker.FindAllString(string(r[i].Body), -1) {
 			e.seen[i][strings.ToLower(m)] = true
@@ -595,8 +696,9 @@ func (e *engine) own(who string) string {
 
 func (e *engine) readJobs() []job {
 	var jobs []job
+	e.reads = nil
 	for _, op := range e.ops {
-		if op.Method == "GET" && e.works[opName(op)] {
+		if op.Method == "GET" && e.works[opName(op)] && !e.harmful[opName(op)] {
 			e.reads = append(e.reads, op)
 		}
 	}
@@ -607,10 +709,18 @@ func (e *engine) readJobs() []job {
 				continue
 			}
 			jobs = append(jobs, func(ctx context.Context, p *pair) error {
+				if p.dirty && p.used && !e.careful { // the only moment to see what reading did
+					if err := e.harmless(ctx, []*pair{p}); err != nil {
+						return err
+					}
+				}
 				if err := e.reset(ctx, p); err != nil {
 					return err
 				}
 				for _, c := range e.all(p, op, who) {
+					if err := e.reset(ctx, p); err != nil { // only if reading changes things
+						return err
+					}
 					r, err := e.both(ctx, p, who, op, c)
 					if err != nil {
 						return err

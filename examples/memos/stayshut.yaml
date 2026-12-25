@@ -1,7 +1,7 @@
 # Memos, a notes server. OLD and NEW are the two programs, see run.sh.
 version: 1
 api: "{side}.yaml"
-ready: /api/v1/instance/profile
+ready: /api/v1/memos # in both versions; an address that only one has would answer too early
 old: {start: [./start.sh, ./old, "{port}", "{dir}"]}
 new: {start: [./start.sh, ./new, "{port}", "{dir}"]}
 everyone:
