@@ -22,6 +22,7 @@ func example() *engine.Result {
 		Untested:   []engine.Untested{{Do: "GET /z", Why: "no sample"}},
 		OnlyNew:    []string{"GET /new"},
 		PeopleUsed: []string{"nobody", "rita"},
+		Unproven:   []string{"rita"},
 		Unseen:     []string{"private: note.title"},
 	}
 }
@@ -32,7 +33,7 @@ func TestText(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := b.String()
-	for _, want := range []string{"nobody, rita can now read", "names: note of private", "and 2 more\n", "and 1 more requests", "X-Frame-Options\n     is gone, it was DENY", "with {\"a\":1}", "accepted: on purpose", "GET /z (no sample)", "GET /new", "Result: 2 opened."} {
+	for _, want := range []string{"nobody, rita can now read", "names: note of private", "and 2 more\n", "and 1 more requests", "X-Frame-Options\n     is gone, it was DENY", "with {\"a\":1}", "accepted: on purpose", "GET /z (no sample)", "GET /new", "login works for: rita", "Result: 2 opened."} {
 		if !strings.Contains(s, want) {
 			t.Errorf("%q is missing in\n%s", want, s)
 		}

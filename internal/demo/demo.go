@@ -40,6 +40,10 @@ var Flaws = map[string]string{
 	"unvalidated": "the check for the folder comes after the check of the title",
 }
 
+// Expire is no door: logins end after half a second. A comparison would then
+// see nothing but refusals.
+const Expire = "expire"
+
 type note struct {
 	ID      int       `json:"id"`
 	Owner   string    `json:"owner"`
@@ -57,6 +61,7 @@ type state struct {
 	Comments map[int]map[int]string // note, comment
 	Folders  map[int][2]string      // owner, name
 	Next     int
+	Began    time.Time // the last login
 }
 
 type server struct {
@@ -70,7 +75,7 @@ type server struct {
 func New(dir string, flaws []string) (http.Handler, error) {
 	s := &server{file: filepath.Join(dir, "notes.json"), flaws: map[string]bool{}}
 	for _, f := range flaws {
-		if _, ok := Flaws[f]; !ok && f != "" {
+		if _, ok := Flaws[f]; !ok && f != "" && f != Expire {
 			return nil, fmt.Errorf("unknown flaw %q, there are: %s", f, strings.Join(slices.Sorted(maps.Keys(Flaws)), ", "))
 		}
 		s.flaws[f] = true
@@ -119,6 +124,9 @@ func (s *server) handle(f func(*request) (any, error)) http.HandlerFunc {
 		q := &request{w: w, who: s.Tokens[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]}
 		if c, err := r.Cookie("session"); err == nil && q.who == "" {
 			q.who = s.Tokens[c.Value]
+		}
+		if s.flaws[Expire] && time.Since(s.Began) > 500*time.Millisecond {
+			q.who = ""
 		}
 		q.id, _ = strconv.Atoi(r.PathValue("id"))
 		q.second, _ = strconv.Atoi(r.PathValue("second"))
@@ -210,7 +218,7 @@ func (s *server) routes() map[string]func(*request) (any, error) {
 				return nil, fault{401, "wrong name or password"}
 			}
 			t := rand.Text()
-			s.Tokens[t] = q.in.Name
+			s.Tokens[t], s.Began = q.in.Name, time.Now()
 			http.SetCookie(q.w, &http.Cookie{Name: "session", Value: t, HttpOnly: !s.flaws["cookie"], SameSite: http.SameSiteLaxMode}) //nolint:gosec // a demo
 			return map[string]string{"token": t}, nil
 		},

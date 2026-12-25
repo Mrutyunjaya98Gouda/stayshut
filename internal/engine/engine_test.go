@@ -213,7 +213,11 @@ func TestFailures(t *testing.T) {
 		"is not known yet": func(c *config.Config) { c.Samples = c.Samples[1:] },
 		"no \"nothing\"":   func(c *config.Config) { c.Samples[0].ID = "nothing" },
 		"not skipped":      func(c *config.Config) { c.Skip = []string{"*"} },
-		"answered 404":     func(c *config.Config) { c.API = "/nowhere" },
+		"did not work any more": func(c *config.Config) {
+			c.New.Env = map[string]string{"STAYSHUT": os.Args[0], "STAYSHUT_FLAWS": demo.Expire}
+			c.Queries = []string{"GET /notes?a=1"}
+		},
+		"answered 404": func(c *config.Config) { c.API = "/nowhere" },
 	} {
 		t.Run(want, func(t *testing.T) {
 			t.Parallel()
@@ -233,6 +237,17 @@ func TestFailures(t *testing.T) {
 				t.Error("the temporary folder is still there")
 			}
 		})
+	}
+}
+
+func TestUnprovenLogin(t *testing.T) {
+	t.Parallel()
+	r := compare(t, func(c *config.Config) {
+		c.Sets.Keys = slices.DeleteFunc(c.Sets.Keys, func(s string) bool { return s == "stan" })
+		delete(c.Sets.Map, "stan")
+	}, "", "")
+	if !slices.Equal(r.Unproven, []string{"stan"}) {
+		t.Errorf("unproven: %v", r.Unproven)
 	}
 }
 

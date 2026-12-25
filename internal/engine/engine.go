@@ -63,6 +63,8 @@ type Result struct {
 	OnlyNew  []string   `json:"only_in_new"`
 	OnlyOld  []string   `json:"only_in_old"`
 	Skipped  []string   `json:"skipped"`
+	// Unproven are people whose login may not work.
+	Unproven []string `json:"unproven_logins"`
 	// Unseen are planted texts that no working operation shows to their owner.
 	Unseen     []string `json:"unseen_texts"`
 	Requests   int      `json:"requests"`
@@ -96,6 +98,7 @@ type engine struct {
 	visible   map[string]map[string]bool // person to names of data that the old version shows them
 	candidate []Finding
 	head      map[string]*lost
+	proof     map[string]spec.Op // person to an operation that needs their login
 	seen      [2]map[string]bool // planted texts that an owner was shown
 }
 
@@ -112,7 +115,7 @@ func (p *pair) sides() [2]*target.Side { return [2]*target.Side{p.old, p.fresh} 
 // Run does the comparison.
 func Run(ctx context.Context, c *config.Config, o Options) (res *Result, err error) {
 	start := time.Now()
-	e := &engine{cfg: c, log: o.Log, works: map[string]bool{}, why: map[string]string{}, visible: map[string]map[string]bool{}, head: map[string]*lost{}, seen: [2]map[string]bool{{}, {}},
+	e := &engine{cfg: c, log: o.Log, works: map[string]bool{}, why: map[string]string{}, visible: map[string]map[string]bool{}, head: map[string]*lost{}, proof: map[string]spec.Op{}, seen: [2]map[string]bool{{}, {}},
 		res: &Result{Opened: []Finding{}, Unclear: []Finding{}, Accepted: []Finding{}, Untested: []Untested{}, Tested: []string{}}}
 	if e.log == nil {
 		e.log = func(string) {}
@@ -173,8 +176,18 @@ func Run(ctx context.Context, c *config.Config, o Options) (res *Result, err err
 		if err := e.work(ctx, cancel, pairs, phase.jobs()); err != nil {
 			return nil, err
 		}
-		if o.OnlyCheck {
-			break
+		if phase.what[:5] == "check" {
+			if err := e.proveLogins(ctx, pairs[0]); err != nil {
+				return nil, err
+			}
+			if o.OnlyCheck {
+				break
+			}
+		}
+	}
+	for _, p := range pairs {
+		if err := e.stillIn(ctx, p); err != nil {
+			return nil, err
 		}
 	}
 	e.headers(pairs[0])
@@ -380,6 +393,60 @@ func (e *engine) controls() []job {
 		})
 	}
 	return jobs
+}
+
+// proveLogins looks for a request of each person that works for them and not
+// for a visitor. Without one, a login that does not work would go unnoticed.
+func (e *engine) proveLogins(ctx context.Context, p *pair) error {
+	if err := e.reset(ctx, p); err != nil {
+		return err
+	}
+	for _, who := range e.people[1:] {
+		for _, op := range e.ops {
+			if op.Method != "GET" || !e.works[opName(op)] || e.own(who) == "" {
+				continue
+			}
+			cs, _ := e.cases(p, op, e.own(who), "")
+			if len(cs) == 0 {
+				continue
+			}
+			in, err := e.both(ctx, p, who, op, cs[0])
+			if err != nil {
+				return err
+			}
+			out, err := e.both(ctx, p, config.Nobody, op, cs[0])
+			if err != nil {
+				return err
+			}
+			if in[0].OK() && in[1].OK() && refused(out[0].Status) && refused(out[1].Status) {
+				e.proof[who] = op
+				break
+			}
+		}
+		if _, ok := e.proof[who]; !ok {
+			e.res.Unproven = append(e.res.Unproven, who)
+		}
+	}
+	return nil
+}
+
+// stillIn makes sure that nobody was logged out on the way. Everything would
+// have been refused since then, which looks like closed doors.
+func (e *engine) stillIn(ctx context.Context, p *pair) error {
+	if err := e.reset(ctx, p); err != nil {
+		return err
+	}
+	for who, op := range e.proof {
+		cs, _ := e.cases(p, op, e.own(who), "")
+		r, err := e.both(ctx, p, who, op, cs[0])
+		if err != nil {
+			return err
+		}
+		if !r[0].OK() || !r[1].OK() {
+			return fmt.Errorf("at the end, the login of %s did not work any more (%d from the old and %d from the new version), so this comparison is worth nothing; do logins of this program end after a short time?", who, r[0].Status, r[1].Status)
+		}
+	}
+	return nil
 }
 
 func (e *engine) noteSeen(p *pair, r [2]target.Reply) {

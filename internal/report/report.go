@@ -108,6 +108,9 @@ func Text(w io.Writer, r *engine.Result, all bool) error {
 		}
 	}
 	fmt.Fprintf(&b, "Compared as %s: %d operations, %d requests, %.0f seconds.\n", strings.Join(r.PeopleUsed, ", "), len(r.Tested), r.Requests, r.Seconds)
+	if len(r.Unproven) > 0 {
+		fmt.Fprintf(&b, "Nobody knows if the login works for: %s. %s\n", strings.Join(r.Unproven, ", "), unproven)
+	}
 	var un []string
 	for _, u := range r.Untested {
 		un = append(un, u.Do+" ("+u.Why+")")
@@ -191,6 +194,8 @@ func SARIF(w io.Writer, r *engine.Result, version, file string) error {
 		"results": results}}})
 }
 
+const unproven = "Give each person a set and a sample that a visitor can't read."
+
 // Check writes what a run could test.
 func Check(w io.Writer, r *engine.Result) error {
 	var b strings.Builder
@@ -201,6 +206,9 @@ func Check(w io.Writer, r *engine.Result) error {
 	fmt.Fprintf(&b, "\nDo not work for their owner, so others being refused would prove nothing: %d\n", len(r.Untested))
 	for _, x := range r.Untested {
 		fmt.Fprintf(&b, "     %s (%s)\n", x.Do, x.Why)
+	}
+	if len(r.Unproven) > 0 {
+		fmt.Fprintf(&b, "\nNobody knows if the login works for: %s\n     %s\n", strings.Join(r.Unproven, ", "), unproven)
 	}
 	if len(r.Unseen) > 0 {
 		fmt.Fprintf(&b, "\nPlanted texts that their owner is never shown. Right for passwords; otherwise a later sample may have replaced them: %d\n", len(r.Unseen))
