@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/Mrutyunjaya98Gouda/stayshut/internal/engine"
 )
@@ -55,13 +56,22 @@ func headline(g group) string {
 	return g.list[0].Note
 }
 
+// lead says what is special about a group. What is unclear must not read like
+// a fact.
+func lead(g group, sure bool) string {
+	if sure || g.kind == engine.Header {
+		return headline(g)
+	}
+	return "maybe: " + headline(g) + "\n     but: " + or(g.list[0].Note, "nobody knows")
+}
+
 // Doors counts the groups, which is what a person has to look at.
 func Doors(l []engine.Finding) int { return len(groups(l)) }
 
 // Text writes for people.
 func Text(w io.Writer, r *engine.Result, all bool) error {
 	var b strings.Builder
-	section := func(title string, l []engine.Finding) {
+	section := func(title string, l []engine.Finding, sure bool) {
 		if len(l) == 0 {
 			return
 		}
@@ -69,7 +79,7 @@ func Text(w io.Writer, r *engine.Result, all bool) error {
 		for i, g := range groups(l) {
 			f := g.list[0]
 			do := strings.TrimPrefix(g.do, "HEADER /")
-			fmt.Fprintf(&b, "%3d. %s\n     %s\n", i+1, do, headline(g))
+			fmt.Fprintf(&b, "%3d. %s\n     %s\n", i+1, do, lead(g, sure))
 			if g.kind == engine.Header {
 				fmt.Fprintf(&b, "     seen at %s\n\n", f.With)
 				continue
@@ -81,7 +91,7 @@ func Text(w io.Writer, r *engine.Result, all bool) error {
 			fmt.Fprintf(&b, "\n              names: %s\n              old version %d, new version %d\n", or(f.With, "nothing"), f.Old, f.New)
 			some(&b, "shows ", f.Shows)
 			some(&b, "the owner now sees ", f.Change)
-			if f.Note != "" {
+			if f.Note != "" && sure {
 				fmt.Fprintf(&b, "              note: %s\n", f.Note)
 			}
 			if f.Reason != "" {
@@ -93,9 +103,9 @@ func Text(w io.Writer, r *engine.Result, all bool) error {
 			b.WriteString("\n")
 		}
 	}
-	section("OPENED: refused by the old version, allowed by the new one", r.Opened)
-	section("UNCLEAR: look at these yourself", r.Unclear)
-	section("ACCEPTED in the configuration", r.Accepted)
+	section("OPENED: refused by the old version, allowed by the new one", r.Opened, true)
+	section("UNCLEAR: look at these yourself", r.Unclear, false)
+	section("ACCEPTED in the configuration", r.Accepted, true)
 	names := func(title string, l []string) {
 		if len(l) == 0 {
 			return
@@ -111,19 +121,28 @@ func Text(w io.Writer, r *engine.Result, all bool) error {
 	if len(r.Unproven) > 0 {
 		fmt.Fprintf(&b, "Nobody knows if the login works for: %s. %s\n", strings.Join(r.Unproven, ", "), unproven)
 	}
+	if len(r.Unseen) > 0 {
+		fmt.Fprintf(&b, "Planted texts that their owner is never shown, so nobody would notice if others are: %d. See: stayshut check\n", len(r.Unseen))
+	}
 	var un []string
 	for _, u := range r.Untested {
 		un = append(un, u.Do+" ("+u.Why+")")
 	}
 	names("Not really tested, because it does not work for the owner either", un)
 	names("Not compared, because only the new version has it", r.OnlyNew)
-	names("Gone from the new version", r.OnlyOld)
+	names("Not compared, because the description of the new version no longer names it", r.OnlyOld)
 	names("Skipped by the configuration", r.Skipped)
 	if !all && len(un)+len(r.OnlyNew)+len(r.OnlyOld)+len(r.Skipped) > 0 {
 		b.WriteString("Use --all to see their names.\n")
 	}
 	if n := Doors(r.Opened); n > 0 {
-		fmt.Fprintf(&b, "\nResult: %d opened.\n", n)
+		fmt.Fprintf(&b, "\nResult: %d opened", n)
+		if n := Doors(r.Unclear); n > 0 {
+			fmt.Fprintf(&b, ", %d unclear", n)
+		}
+		b.WriteString(".\n")
+	} else if n := Doors(r.Unclear); n > 0 {
+		fmt.Fprintf(&b, "\nResult: no opened door found in what was tested, but %d unclear. Look at them.\n", n)
 	} else {
 		b.WriteString("\nResult: no opened door found in what was tested. That is no proof that there is none.\n")
 	}
@@ -134,7 +153,7 @@ func Text(w io.Writer, r *engine.Result, all bool) error {
 // printable keeps what a program answered from steering the terminal.
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
-		if r != '\n' && (r < ' ' || r >= 0x7f && r < 0xa0) {
+		if r != '\n' && (r < ' ' || r >= 0x7f && r < 0xa0 || unicode.Is(unicode.Cf, r)) {
 			return '.'
 		}
 		return r
@@ -172,10 +191,10 @@ func SARIF(w io.Writer, r *engine.Result, version, file string) error {
 	for _, k := range []string{engine.Read, engine.Write, engine.Effect, engine.Header} {
 		rules = append(rules, m{"id": "opened-" + k, "shortDescription": m{"text": text[k]}})
 	}
-	add := func(l []engine.Finding, level string) {
+	add := func(l []engine.Finding, level string, sure bool) {
 		for _, g := range groups(l) {
 			f := g.list[0]
-			msg := fmt.Sprintf("%s: %s.", strings.TrimPrefix(g.do, "HEADER /"), headline(g))
+			msg := fmt.Sprintf("%s: %s.", strings.TrimPrefix(g.do, "HEADER /"), strings.ReplaceAll(lead(g, sure), "\n    ", ","))
 			if g.kind != engine.Header {
 				msg += fmt.Sprintf(" Example: %s sends %s, old version %d, new version %d.", f.Who, f.URL, f.Old, f.New)
 			}
@@ -185,8 +204,8 @@ func SARIF(w io.Writer, r *engine.Result, version, file string) error {
 		}
 	}
 	results = []m{}
-	add(r.Opened, "error")
-	add(r.Unclear, "note")
+	add(r.Opened, "error", true)
+	add(r.Unclear, "note", false)
 	e := json.NewEncoder(w)
 	e.SetIndent("", "  ")
 	return e.Encode(m{"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0", "runs": []m{{

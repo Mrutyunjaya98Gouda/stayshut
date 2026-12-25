@@ -27,6 +27,7 @@ import (
 const (
 	startTimeout = 60 * time.Second
 	stopTimeout  = 10 * time.Second
+	hookTimeout  = time.Minute // for the stop command
 )
 
 // Process is a started version. Its whole state must be in dir/live, or the
@@ -113,6 +114,11 @@ func freePort() (int, error) {
 	return 0, errors.New("no free port between 15000 and 32000")
 }
 
+// dial connects to the program, whatever the address says.
+func (p *Process) dial(ctx context.Context, _, _ string) (net.Conn, error) {
+	return (&net.Dialer{}).DialContext(ctx, "tcp", "127.0.0.1:"+strconv.Itoa(p.port))
+}
+
 func (p *Process) fill(s string) string {
 	return strings.NewReplacer("{port}", strconv.Itoa(p.port), "{dir}", filepath.Join(p.dir, "live"), "{saved}", filepath.Join(p.dir, "saved")).Replace(s)
 }
@@ -134,6 +140,7 @@ func (p *Process) command(argv []string) *exec.Cmd {
 		c.Env = append(c.Env, k+"="+p.fill(v))
 	}
 	c.SysProcAttr = child()
+	c.WaitDelay = time.Second // something it started may keep its output open
 	return c
 }
 
@@ -165,7 +172,7 @@ func (p *Process) start(ctx context.Context) error {
 	p.cmd, p.done = c, done
 	ctx, cancel := context.WithTimeout(ctx, startTimeout)
 	defer cancel()
-	h := &http.Client{Transport: &http.Transport{}, Timeout: 5 * time.Second, CheckRedirect: noRedirect}
+	h := &http.Client{Transport: &http.Transport{DialContext: p.dial}, Timeout: 5 * time.Second, CheckRedirect: noRedirect}
 	defer h.CloseIdleConnections()
 	for {
 		r, err := h.Get(fmt.Sprintf("http://127.0.0.1:%d%s", p.port, p.ready))
@@ -191,7 +198,9 @@ func (p *Process) stop(ctx context.Context, hurry bool) error {
 	if p.cmd == nil {
 		return nil
 	}
-	err := p.hook(ctx, p.prog.Stop)
+	limited, cancel := context.WithTimeout(ctx, hookTimeout)
+	err := p.hook(limited, p.prog.Stop)
+	cancel()
 	if !hurry {
 		_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGTERM)
 		select {
@@ -202,7 +211,22 @@ func (p *Process) stop(ctx context.Context, hurry bool) error {
 	_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
 	<-p.done
 	p.cmd = nil
-	return err
+	return errors.Join(err, p.gone())
+}
+
+// gone makes sure that nothing answers any more. Otherwise all later requests
+// would go to a program that still has the changed data.
+func (p *Process) gone() error {
+	at := "127.0.0.1:" + strconv.Itoa(p.port)
+	for range 100 {
+		c, err := net.DialTimeout("tcp", at, time.Second)
+		if err != nil {
+			return nil
+		}
+		_ = c.Close()
+		time.Sleep(20 * time.Millisecond)
+	}
+	return fmt.Errorf("something that %s started still answers on port %d after it was ended; let it run in the foreground, or name a stop command", p.prog.Start[0], p.port)
 }
 
 func (p *Process) save(ctx context.Context) error {

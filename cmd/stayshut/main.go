@@ -148,7 +148,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	switch {
 	case len(r.Tested) == 0:
 		return fail(errors.New("no operation works for its owner, so nothing was tested; see: stayshut check"))
-	case len(r.Opened) > 0:
+	case len(r.Opened) > 0 && args[0] == "run": // a check only lists what can be tested
 		return 1
 	}
 	return 0

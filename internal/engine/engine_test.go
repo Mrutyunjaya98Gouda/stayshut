@@ -24,6 +24,12 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 	}
+	if len(os.Args) > 3 && os.Args[1] == "quirk-server" {
+		if err := serveQuirks(os.Args[2], os.Args[3], strings.Split(strings.Join(os.Args[4:], ","), ",")); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
 	os.Exit(m.Run())
 }
 

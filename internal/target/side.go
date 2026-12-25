@@ -80,7 +80,7 @@ func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastRe
 const maxAnswer = 16 << 20
 
 // Marker finds the texts that StayShut planted. They name the owner's set.
-var Marker = regexp.MustCompile(`(?i)ss([a-z]{2,20})\d{3}x`)
+var Marker = regexp.MustCompile(`(?i)ss([a-z]{2,20})\d{3,}x`)
 
 // New starts a version, creates the sample data and saves that state.
 func New(ctx context.Context, c *config.Config, which, dir string) (*Side, error) {
@@ -93,7 +93,7 @@ func New(ctx context.Context, c *config.Config, which, dir string) (*Side, error
 		return nil, err
 	}
 	s := &Side{Name: which, cfg: c, proc: p, Known: map[string]map[string]Recorded{}, Secrets: map[string]Text{}, Texts: map[string]Text{}, Logins: map[string]Reply{}, headers: map[string]http.Header{}, texts: map[string]int{}, times: map[string]int{},
-		client: &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 8}, Timeout: 30 * time.Second, CheckRedirect: noRedirect}}
+		client: &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 8, DialContext: p.dial}, Timeout: 30 * time.Second, CheckRedirect: noRedirect}}
 	if err := s.prepare(ctx); err != nil {
 		return nil, fmt.Errorf("%s version: %w", which, errors.Join(err, s.Close()))
 	}
@@ -510,7 +510,11 @@ func (s *Side) Call(ctx context.Context, who, method, path string, rec Recorded)
 		}
 		body, ct = b, "application/json"
 	}
-	return s.send(ctx, method, s.base+path, body, ct, s.headers[who])
+	r, err := s.send(ctx, method, s.base+path, body, ct, s.headers[who])
+	if err == nil && r.Status == http.StatusTooManyRequests {
+		err = fmt.Errorf("%s version: %s %s answered 429, too many requests. A limit makes everything look refused. Switch it off in the settings of the program, or name the operation under skip", s.Name, method, path)
+	}
+	return r, err
 }
 
 func (s *Side) send(ctx context.Context, method, path string, body []byte, ct string, h http.Header) (Reply, error) {
@@ -518,6 +522,9 @@ func (s *Side) send(ctx context.Context, method, path string, body []byte, ct st
 		q, err := http.NewRequestWithContext(ctx, method, "http://"+s.host()+path, bytes.NewReader(body))
 		if err != nil {
 			return Reply{}, err
+		}
+		if q.URL.Host != s.host() || q.URL.User != nil { // "@example.org/x" as the base would lead there
+			return Reply{}, fmt.Errorf("%q is not an address on this computer", s.host()+path)
 		}
 		maps.Copy(q.Header, h)
 		if method == http.MethodGet { // a website that no program should trust
@@ -532,12 +539,12 @@ func (s *Side) send(ctx context.Context, method, path string, body []byte, ct st
 				time.Sleep(50 * time.Millisecond)
 				continue
 			}
-			return Reply{}, fmt.Errorf("%s version did not answer %s %s: %w", s.Name, method, path, err)
+			return Reply{}, s.unanswered(method, path, err)
 		}
 		b, err := io.ReadAll(io.LimitReader(r.Body, maxAnswer))
 		_ = r.Body.Close()
 		if err != nil {
-			return Reply{}, err
+			return Reply{}, s.unanswered(method, path, err)
 		}
 		if r.StatusCode >= 500 && try < 2 { // often only "database is locked"
 			time.Sleep(time.Duration(try+1) * 50 * time.Millisecond)
@@ -545,6 +552,10 @@ func (s *Side) send(ctx context.Context, method, path string, body []byte, ct st
 		}
 		return Reply{r.StatusCode, r.Header, b}, nil
 	}
+}
+
+func (s *Side) unanswered(method, path string, err error) error {
+	return fmt.Errorf("%s version did not finish its answer to %s %s: %w; if that is normal there, as for a stream of events, name the operation under skip", s.Name, method, path, err)
 }
 
 func clip(b []byte, n int) string {

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Mrutyunjaya98Gouda/stayshut/internal/config"
 	"github.com/Mrutyunjaya98Gouda/stayshut/internal/spec"
@@ -175,5 +176,39 @@ func TestEnvironment(t *testing.T) {
 	}
 	if strings.Contains(env, "DATABASE_URL") {
 		t.Error("the whole environment was passed on")
+	}
+}
+
+// An answer without an end stops the comparison. The message must say where.
+func TestEndlessAnswer(t *testing.T) {
+	s := side(t, func(w http.ResponseWriter, r *http.Request) {
+		for r.Context().Err() == nil {
+			_, _ = w.Write([]byte(": still here\n"))
+			w.(http.Flusher).Flush()
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+	s.client.Timeout = 200 * time.Millisecond
+	if _, err := s.Call(t.Context(), "rita", "GET", "/events", Recorded{}); err == nil || !strings.Contains(err.Error(), "/events") || !strings.Contains(err.Error(), "skip") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestTooManyRequests(t *testing.T) {
+	s := side(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) })
+	if _, err := s.Call(t.Context(), "rita", "GET", "/notes", Recorded{}); err == nil || !strings.Contains(err.Error(), "429") {
+		t.Errorf("got %v", err)
+	}
+}
+
+// Whatever the description of the program says, nobody else is asked.
+func TestOnlyThisComputer(t *testing.T) {
+	asked := false
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked = true }))
+	defer other.Close()
+	s := side(t, func(http.ResponseWriter, *http.Request) {})
+	s.base = "@" + strings.TrimPrefix(other.URL, "http://")
+	if _, err := s.Call(t.Context(), "rita", "GET", "/notes", Recorded{}); err == nil || asked {
+		t.Errorf("another address was asked: %v, %v", asked, err)
 	}
 }

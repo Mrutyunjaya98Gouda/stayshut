@@ -19,6 +19,7 @@ type Op struct {
 	Method, Path string
 	Body         map[string]string   // field name to JSON type
 	Query        map[string][]string // query parameters with a fixed list of values
+	Asks         []string            // names of the other query parameters
 }
 
 // Spec is a whole description.
@@ -51,7 +52,9 @@ func Parse(b []byte) (*Spec, error) {
 			s.Base = u.Path
 		}
 	}
-	s.Base = strings.TrimRight(s.Base, "/")
+	if s.Base = strings.Trim(s.Base, "/"); s.Base != "" {
+		s.Base = "/" + s.Base
+	}
 	for _, p := range slices.Sorted(maps.Keys(paths)) {
 		item := obj(resolve(doc, paths[p], 0))
 		for _, m := range []string{"get", "post", "put", "patch", "delete"} {
@@ -70,6 +73,8 @@ func Parse(b []byte) (*Spec, error) {
 				case "query":
 					if v := enum(doc, q); len(v) > 0 {
 						op.Query[fmt.Sprint(q["name"])] = v
+					} else if n, ok := q["name"].(string); ok && !slices.Contains(op.Asks, n) {
+						op.Asks = append(op.Asks, n)
 					}
 				}
 			}

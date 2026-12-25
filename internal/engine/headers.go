@@ -15,6 +15,12 @@ var guards = []string{"Content-Security-Policy", "Strict-Transport-Security", "X
 
 var nonce = regexp.MustCompile(`nonce-[^' ;]+`) // new in every answer
 
+var ownPort = regexp.MustCompile(`(127\.0\.0\.1|localhost):\d+`) // each version has its own
+
+func steady(s string) string {
+	return ownPort.ReplaceAllString(nonce.ReplaceAllString(s, "nonce"), "$1")
+}
+
 // noteHeaders compares protections that an answer carries.
 func (e *engine) noteHeaders(do string, old, fresh http.Header) {
 	e.mu.Lock()
@@ -29,7 +35,7 @@ func (e *engine) noteHeaders(do string, old, fresh http.Header) {
 		}
 	}
 	for _, g := range guards {
-		a, b := nonce.ReplaceAllString(old.Get(g), "nonce"), nonce.ReplaceAllString(fresh.Get(g), "nonce")
+		a, b := steady(old.Get(g)), steady(fresh.Get(g))
 		switch {
 		case a != "" && b == "":
 			add(g, "is gone, it was "+cut(a, 60), true)
@@ -40,6 +46,10 @@ func (e *engine) noteHeaders(do string, old, fresh http.Header) {
 	const origin = "Access-Control-Allow-Origin"
 	if a, b := old.Get(origin), fresh.Get(origin); a != b && (b == "*" || b == target.Elsewhere) {
 		add(origin, "now lets any website read the answer", true)
+	}
+	const login = "Access-Control-Allow-Credentials"
+	if fresh.Get(origin) == target.Elsewhere && fresh.Get(login) == "true" && old.Get(login) != "true" {
+		add(login, "now lets any website ask with the login of the visitor", true)
 	}
 	was := map[string]*http.Cookie{}
 	for _, c := range (&http.Response{Header: old}).Cookies() {

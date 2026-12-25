@@ -98,8 +98,24 @@ type engine struct {
 	visible   map[string]map[string]bool // person to names of data that the old version shows them
 	candidate []Finding
 	head      map[string]*lost
-	proof     map[string]spec.Op // person to an operation that needs their login
+	proof     map[string]proof   // person to a request that needs their login
+	common    []spec.Op          // ops and those left out by --only
+	shown     map[string]shown   // reading operation to what its owner saw
 	seen      [2]map[string]bool // planted texts that an owner was shown
+}
+
+// proof is a reading operation that tells a person from a visitor. With text,
+// both are answered, but only the person sees their planted texts.
+type proof struct {
+	op   spec.Op
+	text bool
+}
+
+// shown is what a reading operation answered to the owner of a set.
+type shown struct {
+	op    spec.Op
+	set   string
+	texts [2]bool // it held planted texts
 }
 
 type pair struct {
@@ -108,6 +124,7 @@ type pair struct {
 	secrets    [2]map[string]target.Text // without those that are the same everywhere
 	base       map[string]*base
 	dirty      bool
+	used       bool // somebody read something since the last start
 }
 
 func (p *pair) sides() [2]*target.Side { return [2]*target.Side{p.old, p.fresh} }
@@ -115,7 +132,7 @@ func (p *pair) sides() [2]*target.Side { return [2]*target.Side{p.old, p.fresh} 
 // Run does the comparison.
 func Run(ctx context.Context, c *config.Config, o Options) (res *Result, err error) {
 	start := time.Now()
-	e := &engine{cfg: c, log: o.Log, works: map[string]bool{}, why: map[string]string{}, visible: map[string]map[string]bool{}, head: map[string]*lost{}, proof: map[string]spec.Op{}, seen: [2]map[string]bool{{}, {}},
+	e := &engine{cfg: c, log: o.Log, works: map[string]bool{}, why: map[string]string{}, visible: map[string]map[string]bool{}, head: map[string]*lost{}, proof: map[string]proof{}, shown: map[string]shown{}, seen: [2]map[string]bool{{}, {}},
 		res: &Result{Opened: []Finding{}, Unclear: []Finding{}, Accepted: []Finding{}, Untested: []Untested{}, Tested: []string{}}}
 	if e.log == nil {
 		e.log = func(string) {}
@@ -177,11 +194,19 @@ func Run(ctx context.Context, c *config.Config, o Options) (res *Result, err err
 			return nil, err
 		}
 		if phase.what[:5] == "check" {
+			for _, p := range pairs {
+				if err := e.stillIn(ctx, p); err != nil {
+					return nil, err
+				}
+			}
 			if err := e.proveLogins(ctx, pairs[0]); err != nil {
 				return nil, err
 			}
 			if o.OnlyCheck {
 				break
+			}
+			if len(e.works) > 0 && len(e.proof) == 0 {
+				return nil, errors.New("no login could be proven: no request works for a person and is refused to a visitor, so everything may be refused only because nobody is logged in; do logins outlive a restart of the program? See: stayshut check")
 			}
 		}
 	}
@@ -290,7 +315,7 @@ func (e *engine) reset(ctx context.Context, p *pair) error {
 		wg.Go(func() { errs[i] = s.Reset(ctx) })
 	}
 	wg.Wait()
-	p.dirty = false
+	p.dirty, p.used = false, false
 	e.mu.Lock()
 	e.res.Restarts += 2
 	e.mu.Unlock()
@@ -310,7 +335,11 @@ func (e *engine) operations(p *pair, only []string) {
 		named := func(l []string) bool {
 			return slices.ContainsFunc(l, func(s string) bool { return config.Match(s, o.Method, o.Path) })
 		}
-		skip := named(e.cfg.Skip) || len(only) > 0 && !named(only)
+		skip := named(e.cfg.Skip)
+		if !skip && inOld[key(o)] {
+			e.common = append(e.common, o)
+		}
+		skip = skip || len(only) > 0 && !named(only)
 		switch {
 		case skip:
 			e.res.Skipped = append(e.res.Skipped, opName(o))
@@ -341,10 +370,26 @@ func (e *engine) both(ctx context.Context, p *pair, who string, op spec.Op, c ca
 	if op.Method != "GET" && (r[0].OK() || r[1].OK() || max(r[0].Status, r[1].Status) >= 500) { // an error may come half way
 		p.dirty = true
 	}
+	p.used = true
 	e.mu.Lock()
 	e.res.Requests += 2
 	e.mu.Unlock()
 	return r, nil
+}
+
+// sure is like both, but if a request that should work does not, it tries again
+// from a fresh start. An earlier request may have ended the login, also one
+// that only reads.
+func (e *engine) sure(ctx context.Context, p *pair, who string, op spec.Op, c call) (r [2]target.Reply, err error) {
+	again := p.used
+	if r, err = e.both(ctx, p, who, op, c); err != nil || r[0].OK() && r[1].OK() || !again {
+		return r, err
+	}
+	p.dirty = true
+	if err := e.reset(ctx, p); err != nil {
+		return r, err
+	}
+	return e.both(ctx, p, who, op, c)
 }
 
 // controls sends every operation as an owner with their own things. Where that
@@ -366,7 +411,7 @@ func (e *engine) controls() []job {
 				var r [2]target.Reply
 				for _, c := range cs { // a fixed value may fit only some things
 					var err error
-					if r, err = e.both(ctx, p, e.cfg.Owner(set), op, c); err != nil {
+					if r, err = e.sure(ctx, p, e.cfg.Owner(set), op, c); err != nil {
 						return err
 					}
 					if r[0].OK() && r[1].OK() {
@@ -376,7 +421,7 @@ func (e *engine) controls() []job {
 				if r[0].OK() && r[1].OK() {
 					e.noteHeaders(opName(op), r[0].Header, r[1].Header)
 					if op.Method == "GET" {
-						e.noteSeen(p, r)
+						e.noteSeen(op, set, r)
 					}
 					works = true
 					if op.Method != "GET" {
@@ -402,15 +447,15 @@ func (e *engine) proveLogins(ctx context.Context, p *pair) error {
 		return err
 	}
 	for _, who := range e.people[1:] {
-		for _, op := range e.ops {
-			if op.Method != "GET" || !e.works[opName(op)] || e.own(who) == "" {
+		for _, op := range e.common {
+			if works, known := e.works[opName(op)]; op.Method != "GET" || known && !works || e.own(who) == "" {
 				continue
 			}
 			cs, _ := e.cases(p, op, e.own(who), "")
 			if len(cs) == 0 {
 				continue
 			}
-			in, err := e.both(ctx, p, who, op, cs[0])
+			in, err := e.sure(ctx, p, who, op, cs[0])
 			if err != nil {
 				return err
 			}
@@ -418,8 +463,15 @@ func (e *engine) proveLogins(ctx context.Context, p *pair) error {
 			if err != nil {
 				return err
 			}
-			if in[0].OK() && in[1].OK() && refused(out[0].Status) && refused(out[1].Status) {
-				e.proof[who] = op
+			if !in[0].OK() || !in[1].OK() {
+				continue
+			}
+			if refused(out[0].Status) && refused(out[1].Status) {
+				e.proof[who] = proof{op: op}
+				break
+			}
+			if e.sees(who, in[0]) && e.sees(who, in[1]) && !e.sees(who, out[0]) && !e.sees(who, out[1]) {
+				e.proof[who] = proof{op, true}
 				break
 			}
 		}
@@ -432,26 +484,82 @@ func (e *engine) proveLogins(ctx context.Context, p *pair) error {
 
 // stillIn makes sure that nobody was logged out on the way. Everything would
 // have been refused since then, which looks like closed doors.
+// It also makes sure that the sample data still comes back.
 func (e *engine) stillIn(ctx context.Context, p *pair) error {
 	if err := e.reset(ctx, p); err != nil {
 		return err
 	}
-	for who, op := range e.proof {
-		cs, _ := e.cases(p, op, e.own(who), "")
-		r, err := e.both(ctx, p, who, op, cs[0])
+	for _, who := range e.people {
+		in, r, err := e.loggedIn(ctx, p, who)
 		if err != nil {
 			return err
 		}
-		if !r[0].OK() || !r[1].OK() {
+		if !in {
 			return fmt.Errorf("at the end, the login of %s did not work any more (%d from the old and %d from the new version), so this comparison is worth nothing; do logins of this program end after a short time?", who, r[0].Status, r[1].Status)
+		}
+	}
+	return e.unchanged(ctx, p)
+}
+
+// loggedIn repeats the request that needs the login of a person. It is true if
+// there is none.
+func (e *engine) loggedIn(ctx context.Context, p *pair, who string) (in bool, r [2]target.Reply, err error) {
+	x, ok := e.proof[who]
+	if !ok {
+		return true, r, nil
+	}
+	cs, _ := e.cases(p, x.op, e.own(who), "")
+	if r, err = e.both(ctx, p, who, x.op, cs[0]); err != nil {
+		return false, r, err
+	}
+	return r[0].OK() && r[1].OK() && (!x.text || e.sees(who, r[0]) && e.sees(who, r[1])), r, nil
+}
+
+// sees tells whether an answer holds a planted text of this person.
+func (e *engine) sees(who string, r target.Reply) bool {
+	for _, m := range target.Marker.FindAllStringSubmatch(string(r.Body), -1) {
+		if e.cfg.Owner(strings.ToLower(m[1])) == who {
+			return true
+		}
+	}
+	return false
+}
+
+// unchanged makes sure that a fresh start really brings the sample data back.
+// Things that stay deleted are refused to everybody, which looks like closed
+// doors.
+func (e *engine) unchanged(ctx context.Context, p *pair) error {
+	for _, n := range slices.Sorted(maps.Keys(e.shown)) {
+		x := e.shown[n]
+		who := e.cfg.Owner(x.set)
+		cs, _ := e.cases(p, x.op, x.set, "")
+		same := false
+		var r [2]target.Reply
+		for try := 0; try < 3 && !same; try++ {
+			time.Sleep(time.Duration(try) * 200 * time.Millisecond) // a search may lag behind
+			for _, c := range cs {
+				var err error
+				if r, err = e.sure(ctx, p, who, x.op, c); err != nil {
+					return err
+				}
+				if r[0].OK() && r[1].OK() {
+					break
+				}
+			}
+			same = r[0].OK() && r[1].OK() && (!x.texts[0] || e.sees(who, r[0])) && (!x.texts[1] || e.sees(who, r[1]))
+		}
+		if !same {
+			return fmt.Errorf("the sample data did not come back after a restart: %s worked for %s before, and now it gives %d from the old and %d from the new version, or its texts are gone; does the program store everything in {dir}? If not, it needs save and restore commands", n, who, r[0].Status, r[1].Status)
 		}
 	}
 	return nil
 }
 
-func (e *engine) noteSeen(p *pair, r [2]target.Reply) {
+func (e *engine) noteSeen(op spec.Op, set string, r [2]target.Reply) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	who := e.cfg.Owner(set)
+	e.shown[opName(op)] = shown{op, set, [2]bool{e.sees(who, r[0]), e.sees(who, r[1])}}
 	for i := range r {
 		for _, m := range target.Marker.FindAllString(string(r[i].Body), -1) {
 			e.seen[i][strings.ToLower(m)] = true
@@ -504,7 +612,12 @@ func (e *engine) readJobs() []job {
 					}
 					e.judgeRead(p, who, op, c, r)
 				}
-				return nil
+				// Reading an address can end the login as well.
+				in, _, err := e.loggedIn(ctx, p, who)
+				if !in {
+					p.dirty = true
+				}
+				return err
 			})
 		}
 	}
@@ -604,7 +717,7 @@ func (e *engine) foreign(p *pair, i int, who string, c call, r target.Reply) map
 		}
 	}
 	for v, t := range p.secrets[i] {
-		if e.cfg.Owner(t.Set) != who && strings.Contains(s, v) {
+		if e.cfg.Owner(t.Set) != who && strings.Contains(s, v) && !strings.Contains(sent, strings.ToLower(v)) {
 			out[t.Set+": random value from "+t.Name] = true
 		}
 	}
@@ -649,6 +762,10 @@ func (e *engine) tryWrite(ctx context.Context, p *pair, who string, op spec.Op, 
 	if !r[1].OK() {
 		if refused(r[0].Status) && slices.Contains([]int{400, 409, 412, 422}, r[1].Status) {
 			f.Note = "the new version no longer refuses this person, it only calls the request wrong: " + clip(r[1].Body)
+			return &f, nil
+		}
+		if refused(r[0].Status) && r[1].Status >= 500 {
+			f.Note = "the new version no longer refuses this person, it fails with an error of its own"
 			return &f, nil
 		}
 		return nil, nil

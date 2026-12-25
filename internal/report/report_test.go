@@ -16,7 +16,7 @@ func example() *engine.Result {
 			{Kind: engine.Read, Who: "rita", Do: "GET /notes/{id}", With: "note of private", URL: "GET /notes/1", Old: 404, New: 200},
 			{Kind: engine.Header, Who: "everyone", Do: "HEADER /X-Frame-Options", With: "GET /notes", Note: "is gone, it was DENY"},
 		},
-		Unclear:    []engine.Finding{{Kind: engine.Write, Who: "rita", Do: "PUT /notes/{id}", URL: "PUT /notes/1", Body: `{"a":1}`, Old: 403, New: 400, Note: "hm\x1b]0;x"}},
+		Unclear:    []engine.Finding{{Kind: engine.Write, Who: "rita", Do: "PUT /notes/{id}", URL: "PUT /notes/1", Body: `{"a":1}`, Old: 403, New: 400, Note: "hm\x1b]0;x\u202e"}},
 		Accepted:   []engine.Finding{{Kind: engine.Effect, Who: "rita", Do: "POST /x", Reason: "on purpose", Change: []string{"y"}}},
 		Tested:     []string{"GET /notes/{id}"},
 		Untested:   []engine.Untested{{Do: "GET /z", Why: "no sample"}},
@@ -33,16 +33,20 @@ func TestText(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := b.String()
-	for _, want := range []string{"nobody, rita can now read", "names: note of private", "and 2 more\n", "and 1 more requests", "X-Frame-Options\n     is gone, it was DENY", "with {\"a\":1}", "accepted: on purpose", "GET /z (no sample)", "GET /new", "login works for: rita", "Result: 2 opened."} {
+	for _, want := range []string{"nobody, rita can now read", "names: note of private", "and 2 more\n", "and 1 more requests", "X-Frame-Options\n     is gone, it was DENY", "with {\"a\":1}", "accepted: on purpose", "GET /z (no sample)", "GET /new", "login works for: rita", "Result: 2 opened, 1 unclear.", "maybe: rita can now", "but: hm", "never shown"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("%q is missing in\n%s", want, s)
 		}
 	}
-	if strings.ContainsRune(s, 0x1b) {
+	if strings.ContainsAny(s, "\x1b\u202e") {
 		t.Error("the program under test can steer the terminal")
 	}
 	b.Reset()
 	if err := Text(&b, &engine.Result{}, false); err != nil || !strings.Contains(b.String(), "no proof") {
+		t.Errorf("%v %s", err, b.String())
+	}
+	b.Reset()
+	if err := Text(&b, &engine.Result{Unclear: example().Unclear}, false); err != nil || !strings.Contains(b.String(), "but 1 unclear") {
 		t.Errorf("%v %s", err, b.String())
 	}
 	b.Reset()

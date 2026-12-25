@@ -16,18 +16,28 @@ openapi: 3.1.0
 servers: [{url: "https://example.invalid/v1"}]
 paths:
   /b: {post: {requestBody: {content: {application/json: {schema: {$ref: "#/components/schemas/B"}}, text/plain: {schema: {properties: {no: {}}}}}}}}
-  /a: {get: {parameters: [{name: view, in: query, schema: {enum: [1, 2]}}]}}
+  /a: {get: {parameters: [{name: view, in: query, schema: {enum: [1, 2]}}, {name: note_id, in: query, schema: {type: integer}}]}}
 components: {schemas: {B: {properties: {a_id: {type: [integer, "null"]}, b_id: {anyOf: [{type: "null"}, {type: string}]}, me: {$ref: "#/components/schemas/B"}}}}}
 `
+
+// A description must not be able to lead the requests to another computer.
+func TestBase(t *testing.T) {
+	for in, want := range map[string]string{"/api/": "/api", "api": "/api", "@example.org": "/@example.org", "//example.org": "/example.org", "": "", "/": ""} {
+		s, err := Parse([]byte(`{"basePath":"` + in + `","paths":{"/a":{"get":{}}}}`))
+		if err != nil || s.Base != want {
+			t.Errorf("%q gives %+v %v", in, s, err)
+		}
+	}
+}
 
 func TestParse(t *testing.T) {
 	for text, want := range map[string]*Spec{
 		swagger: {Base: "/api", Ops: []Op{
-			{"GET", "/notes/{id}", map[string]string{}, map[string][]string{"kind": {"x"}, "sort": {"a", "b"}}},
-			{"PUT", "/notes/{id}", map[string]string{"title": "string", "folder_id": "integer", "tag_ids": "array"}, map[string][]string{"kind": {"x"}}}}},
+			{"GET", "/notes/{id}", map[string]string{}, map[string][]string{"kind": {"x"}, "sort": {"a", "b"}}, nil},
+			{"PUT", "/notes/{id}", map[string]string{"title": "string", "folder_id": "integer", "tag_ids": "array"}, map[string][]string{"kind": {"x"}}, nil}}},
 		openapi: {Base: "/v1", Ops: []Op{
-			{"GET", "/a", map[string]string{}, map[string][]string{"view": {"1", "2"}}},
-			{"POST", "/b", map[string]string{"a_id": "integer", "b_id": "string", "me": "object"}, map[string][]string{}}}},
+			{"GET", "/a", map[string]string{}, map[string][]string{"view": {"1", "2"}}, []string{"note_id"}},
+			{"POST", "/b", map[string]string{"a_id": "integer", "b_id": "string", "me": "object"}, map[string][]string{}, nil}}},
 	} {
 		got, err := Parse([]byte(text))
 		if err != nil {

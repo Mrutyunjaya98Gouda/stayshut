@@ -294,6 +294,7 @@ func (e *engine) cases(p *pair, op spec.Op, own, foreign string) (out []call, mi
 		} else {
 			c.rec = [2]target.Recorded{}
 		}
+		asked := e.asks(p.pool, op, foreign, own)
 		if mask != 0 || free == 0 || foreign == "" {
 			out = append(out, c)
 			if op.Method == "GET" {
@@ -304,6 +305,17 @@ func (e *engine) cases(p *pair, op spec.Op, own, foreign string) (out []call, mi
 					}
 					out = append(out, d)
 				}
+			}
+		}
+		if mask == 0 || free == 0 || own == "" { // whose things the query names
+			for _, a := range asked {
+				d := c
+				for i := range d.path {
+					d.path[i] += "?" + a.query[i]
+				}
+				d.id = true
+				d.with = strings.TrimPrefix(c.with+", "+a.with, ", ")
+				out = append(out, d)
 			}
 		}
 		if mask == 0 && op.Method != "GET" && foreign != "" && own != "" {
@@ -321,6 +333,53 @@ func (e *engine) cases(p *pair, op spec.Op, own, foreign string) (out []call, mi
 		}
 	}
 	return out, missing
+}
+
+type asked struct {
+	query [2]string
+	with  string
+}
+
+// asks lists the ways to name a foreign thing in the query, as in
+// /export?note_id=5. Without a foreign set, it names the own things.
+func (e *engine) asks(p pool, op spec.Op, foreign, own string) []asked {
+	var out []asked
+	var all [2]url.Values
+	n := 0
+	for _, q := range op.Asks {
+		kinds := []string{idTail.ReplaceAllString(q, "")}
+		if strings.EqualFold(q, "id") {
+			kinds = []string{target.KindOf(op.Path)}
+		}
+		if x, ok := e.cfg.Kind(op.Method, op.Path, q); ok {
+			if strings.HasPrefix(x, "=") {
+				continue
+			}
+			kinds = []string{x}
+		} else if !idName.MatchString(q) && !strings.EqualFold(q, "id") {
+			if _, ok := p[[2]string{target.Singular(q), cmp.Or(foreign, own)}]; !ok {
+				continue
+			}
+		}
+		v, kind, ok := p.pick(cmp.Or(foreign, own), kinds...)
+		if !ok {
+			continue
+		}
+		n++
+		a := asked{with: q + " is the " + kind + " of " + cmp.Or(foreign, own)}
+		for i := range v {
+			if all[i] == nil {
+				all[i] = url.Values{}
+			}
+			all[i].Set(q, fmt.Sprint(v[i]))
+			a.query[i] = url.Values{q: {fmt.Sprint(v[i])}}.Encode()
+		}
+		out = append(out, a)
+	}
+	if n > 1 { // some want them all
+		out = append(out, asked{[2]string{all[0].Encode(), all[1].Encode()}, "all ids in the query are of " + cmp.Or(foreign, own)})
+	}
+	return out
 }
 
 // rounds counts the combinations of fixed values.
