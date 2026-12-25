@@ -38,6 +38,7 @@ type Text struct{ Set, Name string }
 // Recorded is a request of the sample data. Its body is a working example for
 // the operation.
 type Recorded struct {
+	Query  string // what the operation wants after the question mark
 	Body   any
 	Form   url.Values
 	Upload map[string]string
@@ -116,7 +117,7 @@ func (s *Side) Reset(ctx context.Context) error {
 }
 
 func (s *Side) prepare(ctx context.Context) error {
-	if err := s.proc.start(ctx); err != nil {
+	if err := s.proc.start(ctx, startTimeout); err != nil {
 		return err
 	}
 	if err := s.readSpec(ctx); err != nil {
@@ -147,6 +148,7 @@ func (s *Side) prepare(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
+			path, _, _ = strings.Cut(path, "?")
 			rec, err := s.record(st, who, set)
 			if err != nil {
 				return fmt.Errorf("examples for %s: %s: %w", set, st.Do, err)
@@ -270,6 +272,7 @@ func (s *Side) step(ctx context.Context, st config.Step, who, set string) error 
 		return nil
 	}
 	_, path, _ := st.Request()
+	path, _, _ = strings.Cut(path, "?")
 	k, at := st.Save, st.ID
 	if k == "" {
 		k = KindOf(path)
@@ -304,7 +307,8 @@ func (s *Side) do(ctx context.Context, st config.Step, who, set string, sample b
 	if !sample {
 		name = set // whose sign-up or login this is
 	}
-	filled, err := s.fill(path, name, set)
+	path, _, _ = strings.Cut(path, "?")
+	filled, err := s.fillPath(path, name, set)
 	if err != nil {
 		return Reply{}, nil, fmt.Errorf("%s: %w", st.Do, err)
 	}
@@ -316,7 +320,7 @@ func (s *Side) do(ctx context.Context, st config.Step, who, set string, sample b
 	var r Reply
 	var v any
 	for i := range 12 {
-		if r, err = s.Call(ctx, who, m, fmt.Sprint(filled), rec); err != nil {
+		if r, err = s.Call(ctx, who, m, Join(filled, rec.Query), rec); err != nil {
 			return r, nil, err
 		}
 		v = Decode(r.Body)
@@ -338,7 +342,11 @@ func (s *Side) do(ctx context.Context, st config.Step, who, set string, sample b
 			nth = fmt.Sprintf(" (%d)", n)
 		}
 		Leaves(v, func(p string, x any) {
-			if t, ok := x.(string); ok && random.MatchString(t) && !Marker.MatchString(t) {
+			whole, _ := x.(string)
+			for _, t := range random.FindAllString(whole, -1) { // also inside of an address or "notes/KEY"
+				if Marker.MatchString(t) {
+					continue
+				}
 				if old, ok := s.Secrets[t]; ok && old.Set != set {
 					s.Secrets[t] = Text{Name: old.Name} // tells nobody apart
 				} else if !ok {
@@ -353,7 +361,17 @@ func (s *Side) do(ctx context.Context, st config.Step, who, set string, sample b
 // record fills in the body of a step.
 func (s *Side) record(st config.Step, who, set string) (Recorded, error) {
 	rec := Recorded{}
-	var err error
+	_, path, err := st.Request()
+	if err != nil {
+		return rec, err
+	}
+	if _, q, ok := strings.Cut(path, "?"); ok {
+		x, err := s.fill(q, who, set)
+		if err != nil {
+			return rec, err
+		}
+		rec.Query = fmt.Sprint(x)
+	}
 	if rec.Body, err = s.fillAny(st.Body, who, set); err != nil {
 		return rec, err
 	}
@@ -399,7 +417,7 @@ func (s *Side) name(rec Recorded, kind string) {
 }
 
 var (
-	random = regexp.MustCompile(`^[A-Za-z0-9_\-]{16,}$`)
+	random = regexp.MustCompile(`[A-Za-z0-9_\-]{16,}`)
 	hole   = regexp.MustCompile(`\{[a-z_.]+\}|\$text|\$email`)
 )
 
@@ -439,6 +457,43 @@ func (s *Side) fill(t, who, set string) (any, error) {
 		return one(t), bad
 	}
 	return hole.ReplaceAllStringFunc(t, func(h string) string { return fmt.Sprint(one(h)) }), bad
+}
+
+// Join puts a query behind an address that may have one already.
+func Join(path, query string) string {
+	switch {
+	case query == "":
+		return path
+	case strings.Contains(path, "?"):
+		return path + "&" + query
+	}
+	return path + "?" + query
+}
+
+// Segment is how an id looks in an address behind another part. Some programs
+// call a thing "notes/5" everywhere, but its address is /notes/5.
+func Segment(before string, id any) string {
+	x := fmt.Sprint(id)
+	if i := strings.LastIndex(x, "/"); i > 0 && (x[:i] == before || strings.HasSuffix(x[:i], "/"+before)) {
+		x = x[i+1:]
+	}
+	return url.PathEscape(x)
+}
+
+// fillPath is fill for an address.
+func (s *Side) fillPath(path, who, set string) (string, error) {
+	parts := strings.Split(path, "/")
+	for i, x := range parts {
+		v, err := s.fill(x, who, set)
+		if err != nil {
+			return "", err
+		}
+		parts[i] = fmt.Sprint(v)
+		if i > 0 && hole.FindString(x) == x && x != "" {
+			parts[i] = Segment(parts[i-1], v)
+		}
+	}
+	return strings.Join(parts, "/"), nil
 }
 
 func (s *Side) fillAny(v any, who, set string) (any, error) {

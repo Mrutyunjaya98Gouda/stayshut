@@ -213,6 +213,22 @@ func TestLogoutByReading(t *testing.T) {
 	}
 }
 
+// One failed start among many must not throw the whole comparison away.
+func TestOneBadStart(t *testing.T) {
+	t.Parallel()
+	mark := filepath.Join(t.TempDir(), "failed")
+	r, err := quirky(t, func(c *config.Config) {
+		c.New.Start[2] = `if [ -f "$2/notes.json" ] && mkdir "$MARK" 2>/dev/null; then exit 1; fi; ` + c.New.Start[2]
+		c.New.Env["MARK"] = mark
+	}, "", "list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(mark); err != nil || len(r.Opened) == 0 {
+		t.Errorf("%v, opened %v", err, sums(r.Opened))
+	}
+}
+
 func TestIDInQuery(t *testing.T) {
 	t.Parallel()
 	r, err := quirky(t, nil, "query", "querydoor")

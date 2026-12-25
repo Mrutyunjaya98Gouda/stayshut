@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -210,5 +211,33 @@ func TestOnlyThisComputer(t *testing.T) {
 	s.base = "@" + strings.TrimPrefix(other.URL, "http://")
 	if _, err := s.Call(t.Context(), "rita", "GET", "/notes", Recorded{}); err == nil || asked {
 		t.Errorf("another address was asked: %v, %v", asked, err)
+	}
+}
+
+// Some programs call a thing "notes/5" and answer at /notes/5. And a random
+// value counts wherever it is written.
+func TestLongNames(t *testing.T) {
+	const key = "k3y-aBcDeFgHiJkLmNoP"
+	var got []string
+	s := side(t, func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.String())
+		_, _ = w.Write([]byte(`{"name":"folders/7/notes/` + key + `","link":"http://127.0.0.1:1/share/` + key + `x"}`))
+	})
+	add := config.Step{Do: "POST /folders/7/notes?note_name=$text", ID: "name"}
+	if err := s.step(t.Context(), add, "rita", "rita"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.step(t.Context(), config.Step{Do: "PATCH /folders/7/notes/{note}?mask=title&again={note}"}, "rita", "rita"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"/api/folders/7/notes?note_name=ssrita001x", "/api/folders/7/notes/" + key + "?mask=title&again=folders/7/notes/" + key}
+	if !slices.Equal(got, want) {
+		t.Errorf("asked for %q", got)
+	}
+	if s.Secrets[key].Set != "rita" || s.Secrets[key+"x"].Set != "rita" {
+		t.Errorf("secrets %v", s.Secrets)
+	}
+	if k := s.Known["POST /folders/7/notes"]["rita"]; k.Query == "" {
+		t.Errorf("the query is forgotten: %v", s.Known)
 	}
 }

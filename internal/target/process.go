@@ -40,6 +40,7 @@ type Process struct {
 	cwd   string
 	dir   string
 	port  int
+	usual time.Duration // how long the first start took
 	cmd   *exec.Cmd
 	done  chan struct{}
 	out   tail
@@ -161,7 +162,8 @@ func (p *Process) hook(ctx context.Context, argv []string) error {
 	return nil
 }
 
-func (p *Process) start(ctx context.Context) error {
+func (p *Process) start(ctx context.Context, limit time.Duration) error {
+	began := time.Now()
 	c := p.command(p.prog.Start)
 	c.Stdout, c.Stderr = &p.out, &p.out
 	if err := c.Start(); err != nil {
@@ -170,7 +172,7 @@ func (p *Process) start(ctx context.Context) error {
 	done := make(chan struct{})
 	go func() { _ = c.Wait(); close(done) }()
 	p.cmd, p.done = c, done
-	ctx, cancel := context.WithTimeout(ctx, startTimeout)
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	h := &http.Client{Transport: &http.Transport{DialContext: p.dial}, Timeout: 5 * time.Second, CheckRedirect: noRedirect}
 	defer h.CloseIdleConnections()
@@ -179,6 +181,9 @@ func (p *Process) start(ctx context.Context) error {
 		if err == nil {
 			_ = r.Body.Close()
 			if r.StatusCode < 500 {
+				if p.usual == 0 {
+					p.usual = time.Since(began)
+				}
 				return nil
 			}
 		}
@@ -239,7 +244,20 @@ func (p *Process) save(ctx context.Context) error {
 	return p.hook(ctx, p.prog.Save)
 }
 
+// restore starts the program with the saved state. Among hundreds of starts of
+// a real program one may fail or hang, so it gets a second chance.
 func (p *Process) restore(ctx context.Context) error {
+	err := p.fresh(ctx, min(startTimeout, 5*time.Second+10*p.usual))
+	if err != nil && ctx.Err() == nil {
+		if again := p.fresh(ctx, startTimeout); again != nil {
+			return errors.Join(err, again)
+		}
+		return nil
+	}
+	return err
+}
+
+func (p *Process) fresh(ctx context.Context, limit time.Duration) error {
 	if err := p.stop(ctx, true); err != nil {
 		return err
 	}
@@ -253,7 +271,7 @@ func (p *Process) restore(ctx context.Context) error {
 	if err := p.hook(ctx, p.prog.Restore); err != nil {
 		return err
 	}
-	return p.start(ctx)
+	return p.start(ctx, limit)
 }
 
 func copyDir(from, to string) error {

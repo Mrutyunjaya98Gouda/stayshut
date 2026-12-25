@@ -79,6 +79,7 @@ func (p pool) pick(set string, names ...string) ([2]any, string, bool) {
 
 type param struct {
 	name  string
+	after string // the part of the address before it
 	fixed []string
 	kinds []string // likely kinds, best first
 }
@@ -86,14 +87,19 @@ type param struct {
 func paramsOf(op spec.Op, c *config.Config) []param {
 	var out []param
 	prev := ""
-	for _, seg := range strings.Split(op.Path, "/") {
+	segs := strings.Split(op.Path, "/")
+	for i, seg := range segs {
+		before := ""
+		if i > 0 && seg == params.FindString(seg) {
+			before = segs[i-1]
+		}
 		all := params.FindAllStringSubmatch(seg, -1)
 		if all == nil {
 			prev = seg
 			continue
 		}
 		for _, m := range all { // several in "{index}.{type}"
-			p := param{name: m[1], kinds: []string{idTail.ReplaceAllString(m[1], ""), prev}}
+			p := param{name: m[1], after: before, kinds: []string{idTail.ReplaceAllString(m[1], ""), prev}}
 			prev = ""
 			if k, ok := c.Kind(op.Method, op.Path, m[1]); ok {
 				if f, ok := strings.CutPrefix(k, "="); ok {
@@ -261,7 +267,7 @@ func (e *engine) cases(p *pair, op spec.Op, own, foreign string) (out []call, mi
 				with = append(with, kind+" of "+from)
 			}
 			for i := range v {
-				c.path[i] = strings.ReplaceAll(c.path[i], "{"+x.name+"}", url.PathEscape(fmt.Sprint(v[i])))
+				c.path[i] = strings.ReplaceAll(c.path[i], "{"+x.name+"}", target.Segment(x.after, v[i]))
 			}
 		}
 		if !ok || seen[c.path[0]] {
@@ -292,7 +298,12 @@ func (e *engine) cases(p *pair, op spec.Op, own, foreign string) (out []call, mi
 				}
 			}
 		} else {
-			c.rec = [2]target.Recorded{}
+			for i := range known {
+				c.rec[i] = target.Recorded{Query: known[i].Query}
+			}
+		}
+		for i := range c.path {
+			c.path[i] = target.Join(c.path[i], c.rec[i].Query)
 		}
 		asked := e.asks(p.pool, op, foreign, own)
 		if mask != 0 || free == 0 || foreign == "" {
@@ -301,7 +312,7 @@ func (e *engine) cases(p *pair, op spec.Op, own, foreign string) (out []call, mi
 				for _, q := range e.queries(op) {
 					d := c
 					for i := range d.path {
-						d.path[i] += "?" + q
+						d.path[i] = target.Join(d.path[i], q)
 					}
 					out = append(out, d)
 				}
@@ -311,7 +322,7 @@ func (e *engine) cases(p *pair, op spec.Op, own, foreign string) (out []call, mi
 			for _, a := range asked {
 				d := c
 				for i := range d.path {
-					d.path[i] += "?" + a.query[i]
+					d.path[i] = target.Join(d.path[i], a.query[i])
 				}
 				d.id = true
 				d.with = strings.TrimPrefix(c.with+", "+a.with, ", ")
