@@ -11,6 +11,7 @@ import (
 
 	"github.com/Mrutyunjaya98Gouda/stayshut/internal/config"
 	"github.com/Mrutyunjaya98Gouda/stayshut/internal/demo"
+	"github.com/Mrutyunjaya98Gouda/stayshut/internal/target"
 )
 
 // The test program is also the program under test: STAYSHUT names it, and the
@@ -232,5 +233,16 @@ func TestStop(t *testing.T) {
 	}})
 	if err == nil {
 		t.Error("it went on")
+	}
+}
+
+func TestOwnSecrets(t *testing.T) {
+	a, b, c, d := target.Text{Set: "a", Name: "key"}, target.Text{Set: "b", Name: "key"}, target.Text{Name: "hash"}, target.Text{Set: "a", Name: "hash"}
+	got := ownSecrets([2]map[string]target.Text{
+		{"o1": a, "same": b, "o3": c},
+		{"n1": a, "same": b, "n3": d},
+	})
+	if len(got[0]) != 1 || len(got[1]) != 1 || got[0]["o1"] != a || got[1]["n1"] != a {
+		t.Errorf("%v", got)
 	}
 }

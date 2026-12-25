@@ -238,19 +238,28 @@ func (e *engine) pair(ctx context.Context, dir string) (*pair, error) {
 		}
 		return nil, err
 	}
-	p.secrets = ownSecrets(p.old.Secrets, p.fresh.Secrets)
+	p.secrets = ownSecrets([2]map[string]target.Text{p.old.Secrets, p.fresh.Secrets})
 	p.dirty = true // both are stopped after the sample data was saved
 	return p, nil
 }
 
-// ownSecrets keeps the random values that tell sets apart. A value that is the
-// same in both versions is a fixed word or a hash, not a secret.
-func ownSecrets(a, b map[string]target.Text) [2]map[string]target.Text {
-	out := [2]map[string]target.Text{{}, {}}
-	for i, m := range [2]map[string]target.Text{a, b} {
-		other := [2]map[string]target.Text{b, a}[i]
+// ownSecrets keeps the random values that tell sets apart in both versions. A
+// value that is the same in both is a fixed word or a hash, and one that two
+// sets share, such as the hash of the same file, belongs to nobody.
+func ownSecrets(sides [2]map[string]target.Text) [2]map[string]target.Text {
+	var usable [2]map[target.Text]bool
+	for i, m := range sides {
+		usable[i] = map[target.Text]bool{}
 		for v, t := range m {
-			if _, same := other[v]; !same && t.Set != "" {
+			if _, same := sides[1-i][v]; !same && t.Set != "" {
+				usable[i][t] = true
+			}
+		}
+	}
+	out := [2]map[string]target.Text{{}, {}}
+	for i, m := range sides {
+		for v, t := range m {
+			if usable[0][t] && usable[1][t] {
 				out[i][v] = t
 			}
 		}

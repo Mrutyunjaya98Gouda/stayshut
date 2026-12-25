@@ -59,7 +59,7 @@ type Side struct {
 	Spec    *spec.Spec
 	Objects []Object
 	Known   map[string]map[string]Recorded // "PUT /notes/{}" and set to a working body
-	Secrets map[string]Text                // random value in an answer
+	Secrets map[string]Text                // random value in an answer; without a set if several have it
 	Texts   map[string]Text                // planted text
 	Logins  map[string]Reply               // answers to the logins
 
@@ -333,7 +333,11 @@ func (s *Side) do(ctx context.Context, st config.Step, who, set string, sample b
 		s.know(key, set, rec, false)
 		Leaves(v, func(p string, x any) {
 			if t, ok := x.(string); ok && random.MatchString(t) && !Marker.MatchString(t) {
-				s.Secrets[t] = Text{set, key + " " + p}
+				if old, ok := s.Secrets[t]; ok && old.Set != set {
+					s.Secrets[t] = Text{Name: old.Name} // tells nobody apart
+				} else if !ok {
+					s.Secrets[t] = Text{set, key + " " + p}
+				}
 			}
 		})
 	}
