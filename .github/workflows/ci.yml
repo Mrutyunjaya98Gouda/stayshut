@@ -1,0 +1,42 @@
+name: CI
+on:
+  push: {branches: [main]}
+  pull_request:
+  workflow_call:
+permissions: {contents: read}
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix: {os: [ubuntu-24.04, ubuntu-24.04-arm]}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      # The gofmt in PATH can be an older one of the runner, which formats differently.
+      - run: test -z "$("$(go env GOROOT)/bin/gofmt" -l .)" && go vet ./...
+      - run: go test -race ./...
+      - name: Fuzz everything that reads files or answers
+        run: |
+          for t in config/FuzzParse spec/FuzzParse target/FuzzPick; do
+            go test "./internal/${t%/*}" -run '^$' -fuzz "^${t#*/}\$" -fuzztime 20s
+          done
+      - name: Known weaknesses in Go or in a dependency
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - name: The release files are the same when built twice
+        run: |
+          ./build.sh 0.0.0-ci && cp dist/SHA256SUMS /tmp/first
+          ./build.sh 0.0.0-ci && diff <(grep -v cdx /tmp/first) <(grep -v cdx dist/SHA256SUMS)
+  # Real releases of a real program, with flaws that were published.
+  vikunja:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: go build -o /usr/local/bin/stayshut ./cmd/stayshut
+      - run: examples/vikunja/test.sh

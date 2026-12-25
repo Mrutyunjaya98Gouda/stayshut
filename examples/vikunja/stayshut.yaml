@@ -1,6 +1,6 @@
 # Vikunja, an open source to-do server. OLD and NEW are the two programs, see run.sh.
 version: 1
-api: "{side}.json"
+api: /api/v1/docs.json
 base: /api/v1
 ready: /api/v1/info
 env:

@@ -29,9 +29,9 @@ func (e *engine) noteHeaders(do string, old, fresh http.Header) {
 		a, b := old.Get(g), fresh.Get(g)
 		switch {
 		case a != "" && b == "":
-			add(g, "is gone, it was "+cut(a), true)
+			add(g, "is gone, it was "+cut(a, 60), true)
 		case a != "" && a != b:
-			add(g, "changed from "+cut(a)+" to "+cut(b), false)
+			add(g, "changed from "+cut(a, 60)+" to "+cut(b, 60), false)
 		}
 	}
 	const origin = "Access-Control-Allow-Origin"

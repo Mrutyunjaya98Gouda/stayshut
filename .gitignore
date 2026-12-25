@@ -1,2 +1,5 @@
 /stayshut
 /dist/
+/examples/*/old
+/examples/*/new
+/examples/*/[0-9]*

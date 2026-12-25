@@ -92,7 +92,7 @@ func New(ctx context.Context, c *config.Config, which, dir string) (*Side, error
 		return nil, err
 	}
 	s := &Side{Name: which, cfg: c, proc: p, Known: map[string]map[string]Recorded{}, Secrets: map[string]Text{}, Texts: map[string]Text{}, Logins: map[string]Reply{}, headers: map[string]http.Header{}, texts: map[string]int{},
-		client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirect}}
+		client: &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 8}, Timeout: 30 * time.Second, CheckRedirect: noRedirect}}
 	if err := s.prepare(ctx); err != nil {
 		return nil, fmt.Errorf("%s version: %w", which, errors.Join(err, s.Close()))
 	}

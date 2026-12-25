@@ -101,8 +101,7 @@ type pair struct {
 	old, fresh *target.Side
 	pool       pool
 	secrets    [2]map[string]target.Text // without those that are the same everywhere
-	base       map[string]*[2]view
-	noise      map[string]map[[2]string]bool
+	base       map[string]*base
 	dirty      bool
 }
 
@@ -200,8 +199,13 @@ func (e *engine) work(ctx context.Context, cancel context.CancelCauseFunc, pairs
 			}
 		})
 	}
-	for _, j := range jobs {
+	last := time.Now()
+	for i, j := range jobs {
 		ch <- j
+		if time.Since(last) > 15*time.Second {
+			last = time.Now()
+			e.log(fmt.Sprintf("  %d%%", i*100/len(jobs)))
+		}
 	}
 	close(ch)
 	wg.Wait()
@@ -209,7 +213,7 @@ func (e *engine) work(ctx context.Context, cancel context.CancelCauseFunc, pairs
 }
 
 func (e *engine) pair(ctx context.Context, dir string) (*pair, error) {
-	p := &pair{base: map[string]*[2]view{}, noise: map[string]map[[2]string]bool{}}
+	p := &pair{base: map[string]*base{}}
 	var errs [2]error
 	var wg sync.WaitGroup
 	wg.Go(func() { p.old, errs[0] = target.New(ctx, e.cfg, "old", filepath.Join(dir, "old")) })
@@ -293,10 +297,14 @@ func (e *engine) operations(p *pair) {
 
 // both sends a request to the two versions as the same person.
 func (e *engine) both(ctx context.Context, p *pair, who string, op spec.Op, c call) (r [2]target.Reply, err error) {
+	var errs [2]error
+	var wg sync.WaitGroup
 	for i, s := range p.sides() {
-		if r[i], err = s.Call(ctx, who, op.Method, c.path[i], c.rec[i]); err != nil {
-			return r, err
-		}
+		wg.Go(func() { r[i], errs[i] = s.Call(ctx, who, op.Method, c.path[i], c.rec[i]) })
+	}
+	wg.Wait()
+	if err := errors.Join(errs[:]...); err != nil {
+		return r, err
 	}
 	if op.Method != "GET" && (r[0].OK() || r[1].OK()) {
 		p.dirty = true
@@ -428,7 +436,7 @@ func (e *engine) all(p *pair, op spec.Op, who string) []call {
 		for _, own := range from {
 			cs, _ := e.cases(p, op, own, t)
 			for _, c := range cs {
-				k := c.path[0] + "\n" + short(c.rec[0])
+				k := c.path[0] + "\n" + whole(c.rec[0])
 				if !seen[k] {
 					seen[k] = true
 					c.nth = len(out)
@@ -447,7 +455,7 @@ func (e *engine) judgeRead(p *pair, who string, op spec.Op, c call, r [2]target.
 	for i := range r {
 		saw[i] = map[string]bool{}
 		if r[i].OK() {
-			saw[i] = e.foreign(p, i, who, r[i])
+			saw[i] = e.foreign(p, i, who, c, r[i])
 		}
 	}
 	e.mu.Lock()
@@ -486,14 +494,15 @@ func (e *engine) finding(kind, who string, op spec.Op, c call, r [2]target.Reply
 	return Finding{Kind: kind, Who: who, Do: opName(op), With: c.with, URL: op.Method + " " + c.path[1], Body: short(c.rec[1]), Old: r[0].Status, New: r[1].Status, nth: c.nth}
 }
 
-// foreign names the data of others in an answer.
-func (e *engine) foreign(p *pair, i int, who string, r target.Reply) map[string]bool {
+// foreign names the data of others in the answer to a call.
+func (e *engine) foreign(p *pair, i int, who string, c call, r target.Reply) map[string]bool {
 	out := map[string]bool{}
+	sent := strings.ToLower(whole(c.rec[i]))
 	s := string(r.Body) + "\n" + r.Header.Get("Location")
 	for _, m := range target.Marker.FindAllStringSubmatch(s, -1) {
 		low := strings.ToLower(m[0])
 		set := strings.ToLower(m[1])
-		if e.cfg.Owner(set) == who {
+		if e.cfg.Owner(set) == who || strings.Contains(sent, low) { // an echo tells nothing new
 			continue
 		}
 		if t, ok := p.sides()[i].Texts[low]; ok {
@@ -552,9 +561,9 @@ func (e *engine) tryWrite(ctx context.Context, p *pair, who string, op spec.Op, 
 		}
 		return nil, nil
 	}
-	saw := [2]map[string]bool{{}, e.foreign(p, 1, who, r[1])}
+	saw := [2]map[string]bool{{}, e.foreign(p, 1, who, c, r[1])}
 	if r[0].OK() {
-		saw[0] = e.foreign(p, 0, who, r[0])
+		saw[0] = e.foreign(p, 0, who, c, r[0])
 	}
 	for n := range saw[1] {
 		if !saw[0][n] {
@@ -569,15 +578,18 @@ func (e *engine) tryWrite(ctx context.Context, p *pair, who string, op spec.Op, 
 		return &f, nil
 	}
 	if c.id {
-		changed, unsure, err := e.effect(ctx, p, c.set)
+		changed, err := e.effect(ctx, p, c.set, op, func() error {
+			if err := e.reset(ctx, p); err != nil {
+				return err
+			}
+			_, err := e.both(ctx, p, who, op, c)
+			return err
+		})
 		if err != nil {
 			return nil, err
 		}
 		if len(changed) > 0 {
 			f.Kind, f.Change = Effect, changed
-			if unsure {
-				f.Note = "the old version changes something for the owner too, but not this"
-			}
 			return &f, nil
 		}
 	}
@@ -618,7 +630,7 @@ func (e *engine) confirmJobs() []job {
 						if len(f.Shows) == 0 {
 							again = !empty(r[1].Body)
 						} else {
-							a, b := e.foreign(p, 0, f.Who, r[0]), e.foreign(p, 1, f.Who, r[1])
+							a, b := e.foreign(p, 0, f.Who, c, r[0]), e.foreign(p, 1, f.Who, c, r[1])
 							f.Shows = slices.DeleteFunc(slices.Clone(f.Shows), func(n string) bool { return !b[n] || a[n] && r[0].OK() })
 							again = len(f.Shows) > 0
 						}
@@ -649,7 +661,7 @@ func (e *engine) settle(f Finding, again bool) {
 	switch {
 	case !again:
 		f.Note = "it happened once and not again when repeated"
-	case f.Kind == Write && refused(f.Old) && f.New < 300, f.Kind == Effect && f.Note == "":
+	case f.Kind == Write && refused(f.Old) && f.New < 300, f.Kind == Effect:
 		e.open(f)
 		return
 	case f.Kind == Read && seen:

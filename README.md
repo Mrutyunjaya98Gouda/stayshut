@@ -1,0 +1,90 @@
+# StayShut
+
+Did this change open a door?
+
+StayShut starts the old and the new version of your web program side by side on your computer, fills both with the same made-up
+data, and sends the same requests as several people: the owner, somebody who was invited, a stranger, and a visitor who is not
+logged in. It reports only what the new version allows and the old one refused.
+
+You do not write down who may do what. The old version is the answer sheet.
+
+> Beta. No independent security review yet. See [what it can't see](#what-it-cant-see) and [READINESS](docs/READINESS.md).
+
+## See it work
+
+```
+go install github.com/Mrutyunjaya98Gouda/stayshut/cmd/stayshut@latest
+stayshut demo
+```
+
+The demo is a small notes server in which a few doors were opened on purpose. Shortened:
+
+```
+OPENED: refused by the old version, allowed by the new one
+
+  1. DELETE /notes/{note}
+     rita, stan can now do what the old version refused
+     example: rita sends DELETE /notes/2
+              names: note of private
+              old version 404, new version 200
+
+  4. GET /notes/{note}/comments/{comment}
+     rita, stan can now read what the old version did not show
+     example: rita sends GET /notes/8/comments/3
+              names: note of rita, comment of private
+              old version 404, new version 200
+              shows private: comment.text (ssprivate003x)
+```
+
+The second one is the kind that people miss in a review: Rita names her own note, and the comment of somebody else.
+
+## Use it on your program
+
+You need Linux, a program with an OpenAPI or Swagger description, and a command that starts each version.
+
+1. `stayshut init` writes a `stayshut.yaml`. Fill in how the versions start, how a test person signs up and logs in, and a few
+   requests that create sample data. [CONFIGURATION](docs/CONFIGURATION.md) explains each part.
+2. `stayshut check` starts both versions and lists which operations can be tested with your sample data, and which can't.
+3. `stayshut run` compares them. The exit code is 0 for nothing found, 1 for an opened door, 2 if it could not be tested.
+
+In a pull request, "old" is the main branch and "new" is the change. A door that you open on purpose goes under `accept`, with
+your reason. `--sarif FILE` writes a result that code hosts can show.
+
+[examples/vikunja](examples/vikunja) and [examples/gitea](examples/gitea) are complete settings for two real programs.
+
+## What it notices
+
+| | Example |
+|---|---|
+| Reading | An answer holds planted text or a random key of somebody else, or a refused address answers now |
+| Writing | A change that was refused is accepted now |
+| Side effects | Both versions accept the request, but only in the new one something of the owner changes |
+| Headers and cookies | `Content-Security-Policy` and similar are gone, a cookie lost `HttpOnly`, any website may read the answers |
+
+It tries the ids of two people in one request, in the address and in the body, because that is where checks get lost. Each
+finding is repeated from a fresh start before it is reported.
+
+## How well does it work?
+
+Measured on real, published flaws: the release with the fix played "old", the one before it "new".
+
+RESULTS
+
+Details, the other tools and how to repeat it: [COMPARISON](docs/COMPARISON.md).
+
+## What it can't see
+
+- **Doors that were open before.** It compares. A flaw that both versions have stays silent.
+- **Operations that only the new version has.** They are listed, not judged.
+- **What your sample data does not cover.** `stayshut check` tells you what that is.
+- Web pages without an API description, GraphQL, WebSockets, single sign-on, mail, races, code injection, overload.
+- "No opened door found" is no proof that there is none.
+
+## Safety
+
+StayShut sends requests only to `127.0.0.1` and never follows a redirect. It starts the commands that your settings name, so
+treat a `stayshut.yaml` like a script and do not run one from a stranger. Your program gets a small environment, not all your
+variables, so that it does not find the address of a real database there. **Never point it at real data:** it deletes and changes
+things all the time. Your program itself may still send mail or call others if its settings say so.
+
+Report a weakness: [SECURITY](SECURITY.md). License: Apache-2.0.

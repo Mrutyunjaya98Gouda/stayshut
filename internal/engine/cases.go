@@ -359,16 +359,16 @@ func (f bodyID) put(r [2]target.Recorded, v [2]any) [2]target.Recorded {
 	return r
 }
 
+// whole is the text of a request, without its address.
+func whole(r target.Recorded) string {
+	b, _ := json.Marshal([]any{r.Body, r.Form, r.Upload}) // came from YAML and JSON, so it can be written
+	return string(b)
+}
+
 func short(r target.Recorded) string {
 	if r.Body == nil {
 		return ""
 	}
-	b, err := json.Marshal(r.Body)
-	if err != nil {
-		return ""
-	}
-	if len(b) > 400 {
-		return string(b[:400]) + "…"
-	}
-	return string(b)
+	b, _ := json.Marshal(r.Body)
+	return cut(string(b), 400)
 }

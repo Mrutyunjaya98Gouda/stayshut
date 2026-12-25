@@ -42,13 +42,15 @@ samples:
   - {do: "POST /repos/{owner}/{repo}/releases/{release}/assets", upload: {attachment: $text}, save: releaseasset}
   - {do: "POST /repos/{owner}/{repo}/releases", body: {tag_name: v2, name: $text, body: $text, target_commitish: main}, save: published}
   - {do: "POST /repos/{owner}/{repo}/hooks", body: {type: gitea, active: false, events: [push], authorization_header: $text, config: {url: "http://127.0.0.1:9/$text", content_type: json, secret: $text}}}
+  - {do: "POST /repos/{owner}/{repo}/contents/file.txt", body: {content: c3RheXNodXQ=, message: $text, branch: main}, save: file, id: content.path}
   - {do: "POST /repos/{owner}/{repo}/branches", body: {new_branch_name: feature}, save: branch, id: name}
-  - {do: "POST /repos/{owner}/{repo}/contents/file.txt", body: {content: c3RheXNodXQ=, message: $text, branch: feature}, save: file, id: content.path}
+  - {do: "POST /repos/{owner}/{repo}/contents/other.txt", body: {content: c3RheXNodXQ=, message: $text, branch: feature}, save: other, id: content.path}
   - {do: "POST /repos/{owner}/{repo}/pulls", body: {title: $text, body: $text, head: feature, base: main}, save: pull, id: number}
   - {do: "POST /repos/{owner}/{repo}/pulls/{pull}/reviews", body: {body: $text, event: COMMENT}}
   - {do: "POST /repos/{owner}/{repo}/wiki/new", body: {title: Home, content_base64: c3RheXNodXQ=, message: $text}, save: page, id: title}
   - {do: "POST /repos/{owner}/{repo}/actions/variables/SAMPLE", body: {value: $text}}
   - {do: "PUT /repos/{owner}/{repo}/actions/secrets/SAMPLE", body: {data: $text}}
+  - {do: "POST /repos/{owner}/{repo}/issues/{issue}/stopwatch/start"}
   - {do: "PUT /repos/{owner}/{repo}/topics", body: {topics: [sample]}}
   - {do: "POST /repos/{owner}/{repo}/issues/{issue}/reactions", body: {content: heart}}
   - {do: POST /orgs, body: {username: $text, full_name: $text, description: $text, visibility: private}, save: org, id: username}
@@ -61,6 +63,24 @@ samples:
   - {do: POST /user/applications/oauth2, body: {name: $text, redirect_uris: ["http://127.0.0.1:9/"], confidential_client: true}, save: app}
 
 examples:
+  - {do: POST /orgs, body: {username: stayshut}}
+  - {do: "POST /orgs/{org}/repos", body: {name: stayshut}}
+  - {do: "POST /orgs/{org}/teams", body: {name: stayshut, permission: read, units: [repo.code]}}
+  - {do: "POST /orgs/{org}/rename", body: {new_name: stayshut}}
+  - {do: "PUT /orgs/{org}/actions/variables/SAMPLE", body: {value: stayshut}}
+  - {do: "PUT /orgs/{org}/actions/secrets/SAMPLE", body: {data: stayshut}}
+  - {do: "PUT /repos/{owner}/{repo}/actions/variables/SAMPLE", body: {value: stayshut}}
+  - {do: "PUT /user/actions/secrets/SAMPLE", body: {data: stayshut}}
+  - {do: "POST /user/actions/variables/SAMPLE", body: {value: stayshut}}
+  - {do: POST /user/repos, body: {name: stayshut}}
+  - {do: POST /user/emails, body: {emails: [stayshut@example.invalid]}}
+  - {do: "PATCH /user/applications/oauth2/{app}", body: {name: stayshut, redirect_uris: ["http://127.0.0.1:9/"]}}
+  - {do: "POST /repos/{owner}/{repo}/branches", body: {new_branch_name: third}}
+  - {do: "POST /repos/{owner}/{repo}/releases", body: {tag_name: v5, name: stayshut}}
+  - {do: "POST /repos/{owner}/{repo}/wiki/new", body: {title: Second, content_base64: c3RheXNodXQ=}}
+  - {do: "POST /repos/{owner}/{repo}/transfer", body: {new_owner: "{org}"}}
+  - {do: "POST /repos/{owner}/{repo}/generate", body: {owner: "{owner}", name: stayshut, git_content: true}}
+  - {do: "POST /repos/{owner}/{repo}/issues/{issue}/blocks", body: {owner: "{owner}", repo: "{repo}", index: "{second}"}}
   - {do: "PATCH /repos/{owner}/{repo}", body: {description: stayshut}}
   - {do: "PATCH /repos/{owner}/{repo}/issues/{issue}", body: {title: stayshut}}
   - {do: "PATCH /repos/{owner}/{repo}/issues/comments/{comment}", body: {body: stayshut}}
@@ -94,6 +114,7 @@ kinds:
   collaborator: username
   user: username
   target: username
+  new_owner: org
   ref: sha
   tag: "=v2"
   filepath: file
@@ -114,6 +135,8 @@ kinds:
   "* /user/applications/oauth2/{} id": app
   "* /repositories/{} id": repository
   "* /teams/{}/repos/{}/{} repo": orgrepo
+  "* /repos/{}/{}/pulls/{}/{} base": "=main"
+  "* /repos/{}/{}/pulls/{}/{} head": "=feature"
   template_owner: owner
   template_repo: repo
 
